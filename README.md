@@ -6,7 +6,7 @@ msfastbuild is a utility to make it easier to use [FASTBuild](https://github.com
 
 The bff file it generates can also be a good starting point for a custom made bff file. msfastbuild hashes the Visual Studio projects so it will only regenerate the bff file if things change and can take advantage of FASTBuild's speedy 'nothing to build' checks.
 
-It's a work in progress, but it has been used successfully for many Visual Studio 2015 projects. The VSIX plugin for Visual Studio 2015 adds "FASTBuild Project" and "FASTBuild solution" options to the Build menu, and it should also be usable from the commandline.
+It's a work in progress, but it has been used successfully for many Visual Studio 2015 projects. It runs from the command line, or from inside Visual Studio as an External Tools entry (below).
 
 ## This fork
 
@@ -23,13 +23,22 @@ This fork drives the MSBuild and CPPTasks of the newest installed Visual Studio 
 
 To use msfastbuild you need Visual Studio 2017 or later installed (tested with 2026). MSBuildLocator finds it through vswhere.
 
-You need the [FBuild.exe](http://fastbuild.org/docs/download.html) either somewhere in your path, or to specify where it is using the -b argument on the commandline, or in VSIX msfastbuild options if you are using the VSIX. 
+You need the [FBuild.exe](http://fastbuild.org/docs/download.html) either somewhere in your path, or to specify where it is using the -b argument on the commandline.
 
-By default msfastbuild passes -dist to FASTBuild. This can be overriden in the VSIX options or with the -a option on the command line.
+By default msfastbuild passes -dist to FASTBuild. This can be overridden with the -a option.
 
-## VSIX Usage
+## Visual Studio usage
 
-To use msfastbuild from within Visual Studio, simply install the VSIX and either set the FBuild.exe path in the VSIX options, or have it in your path.
+Add one External Tools entry per configuration you build (Tools > External Tools > Add):
+
+- Command: the path to `msfastbuild.exe`
+- Arguments: `-s "$(SolutionDir)$(SolutionFileName)" -c Debug -f x64 -a"-dist -ide"`
+- Initial directory: `$(SolutionDir)`
+- Use Output window: checked
+
+`-ide` makes FASTBuild print errors in the form Visual Studio parses, so they are clickable in the Output window. External Tools has no macro for the active configuration, hence one entry per configuration.
+
+F5 still runs MSBuild first by default. To make it start the debugger on what msfastbuild built, set Tools > Options > Projects and Solutions > Build and Run > "On Run, when projects are out of date" to "Never build".
 
 ## Command line usage
 
