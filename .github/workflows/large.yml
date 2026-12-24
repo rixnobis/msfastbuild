@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Options for msfastbuild: -t, -x, -x -z, ninja'
+        description: 'Options for msfastbuild: -t, -x, -x -z, ninja, or: extension, for a build in Visual Studio'
         default: '-x -z'
       only:
         description: 'redux, furnace or both'
@@ -31,6 +31,11 @@ jobs:
           dotnet build -c Release msfastbuild\msfastbuild
           Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile fastbuild.zip
           Expand-Archive fastbuild.zip fastbuild
+          if ('${{ inputs.mode }}' -eq 'extension') {
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
+            & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" msfastbuild\extension\extension.csproj /restore /nologo /v:m /p:Configuration=Release "/p:FBuildDir=$pwd\fastbuild"
+            if ($LASTEXITCODE) { exit 1 }
+          }
       - name: PCSX-Redux
         if: matrix.name == 'redux' && inputs.only != 'furnace'
         shell: pwsh
@@ -39,6 +44,7 @@ jobs:
           cd large
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
           & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" vsprojects\pcsx-redux.sln /nologo /v:q /t:Restore /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=x64
+          if ('${{ inputs.mode }}' -eq 'extension') { "SOLUTION=$pwd\vsprojects\pcsx-redux.sln`nEDIT=$pwd\src\cdrom\iso9660-reader.cc`nWANT=^Build: 0 succeeded, 0 failed, 53 up-to-date" >> $env:GITHUB_ENV; exit 0 }
           & ..\msfastbuild\tests\large.ps1 -Tool ..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\fastbuild\FBuild.exe)" -Solution vsprojects\pcsx-redux.sln -Mode '${{ inputs.mode }}' -Edit src\cdrom\iso9660-reader.cc
       - name: Furnace
         if: matrix.name == 'furnace' && inputs.only != 'redux'
@@ -52,7 +58,18 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cd build
           Get-ChildItem *.sln*
+          if ('${{ inputs.mode }}' -eq 'extension') { "SOLUTION=$(Get-ChildItem *.sln* | Select-Object -First 1)`nEDIT=$(Resolve-Path ..\src\main.cpp)`nWANT=^Build: [01] succeeded, 0 failed, 2[23] up-to-date" >> $env:GITHUB_ENV; exit 0 }
           & ..\..\msfastbuild\tests\large.ps1 -Tool ..\..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\..\fastbuild\FBuild.exe)" -Solution "$(Get-ChildItem *.sln* | Select-Object -First 1)" -Mode '${{ inputs.mode }}' -Edit ..\src\main.cpp
+      - name: In Visual Studio
+        if: env.SOLUTION
+        shell: powershell
+        run: msfastbuild\tests\extension-large.ps1 -Vsix "$pwd\msfastbuild\extension\bin\Release\net48\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\large-logs" -Solution "$env:SOLUTION" -Edit "$env:EDIT" -Want "$env:WANT"
+      - name: Draw the window
+        if: always() && env.SOLUTION
+        shell: pwsh
+        run: |
+          dotnet build -c Release msfastbuild\extension\test
+          & msfastbuild\extension\test\bin\Release\net48\extensiontest.exe picture "$env:RUNNER_TEMP\large-logs\FastBuildLog.log" "$env:RUNNER_TEMP\large-logs\window.png"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
