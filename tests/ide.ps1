@@ -72,6 +72,12 @@ public static class Ide {
         D.ToolWindows.SolutionExplorer.GetItem(Path).Select(EnvDTE.vsUISelectionType.vsUISelectionTypeSelect);
     }
     public static void Option(object Dte, string Name, object Value) { ((DTE2)Dte).get_Properties("FASTBuild", "General").Item(Name).Value = Value; }
+    public static string Configure(object Dte, string Name, string Platform) {
+        foreach (SolutionConfiguration2 C in ((DTE2)Dte).Solution.SolutionBuild.SolutionConfigurations)
+            if (C.Name == Name && C.PlatformName == Platform) C.Activate();
+        var Now = (SolutionConfiguration2)((DTE2)Dte).Solution.SolutionBuild.ActiveConfiguration;
+        return Now.Name + "|" + Now.PlatformName;
+    }
     public static void StartWith(object Dte, string Project) { ((DTE2)Dte).Solution.SolutionBuild.StartupProjects = Project; }
     public static void Open(object Dte, int Number) { ((DTE2)Dte).ToolWindows.ErrorList.ErrorItems.Item(Number).Navigate(); }
 }

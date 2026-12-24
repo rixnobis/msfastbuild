@@ -18,10 +18,7 @@ Install-Extension
 try {
     Start-VisualStudio $Solution
     Check 'the command is there' (HasCommand) $true
-    foreach ($c in (T { @($dte.Solution.SolutionBuild.SolutionConfigurations) })) {
-        if ((T { $c.Name }) -eq 'Release' -and (T { $c.PlatformName }) -eq 'x64') { T { $c.Activate() } }
-    }
-    "      $(T { $dte.Solution.SolutionBuild.ActiveConfiguration.Name })|$(T { $dte.Solution.SolutionBuild.ActiveConfiguration.PlatformName })"
+    Check 'the configuration' (T { [Ide]::Configure($dte, 'Release', 'x64') }) 'Release|x64'
     Timed 'the first build' 'FASTBuild.BuildSolution' 5400
     Copy-Item "$env:TEMP\FastBuild\FastBuildLog.log" $Work
     Picture '1-built'
