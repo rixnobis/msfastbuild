@@ -78,6 +78,14 @@ public static class Ide {
         var Now = (SolutionConfiguration2)((DTE2)Dte).Solution.SolutionBuild.ActiveConfiguration;
         return Now.Name + "|" + Now.PlatformName;
     }
+    // The window comes some time after the solution.
+    public static bool Maximize(object Dte) {
+        EnvDTE.Window W = ((DTE2)Dte).MainWindow;
+        if (W == null) return false;
+        W.WindowState = EnvDTE.vsWindowState.vsWindowStateMaximize;
+        W.Activate();
+        return true;
+    }
     public static void StartWith(object Dte, string Project) { ((DTE2)Dte).Solution.SolutionBuild.StartupProjects = Project; }
     public static void Open(object Dte, int Number) { ((DTE2)Dte).ToolWindows.ErrorList.ErrorItems.Item(Number).Navigate(); }
 }
@@ -113,8 +121,8 @@ function Start-VisualStudio($solution) {
     for ($k = 0; $k -lt 120 -and -not $script:dte; $k++) { Start-Sleep 1; Answer 'Skip and add accounts later.', 'Skip this for now.', 'Start Visual Studio'; try { $script:dte = [Runtime.InteropServices.Marshal]::GetActiveObject('VisualStudio.DTE.18.0') } catch { } }
     if (-not $script:dte) { Picture 'no-automation'; throw 'Visual Studio gives no automation object' }
     if (-not (Until 180 { $dte.Solution.IsOpen -and $dte.Solution.SolutionBuild.ActiveConfiguration })) { Picture 'no-solution'; throw 'the solution does not open' }
-    $null = Until 60 { $dte.MainWindow }
-    T { $dte.MainWindow.WindowState = 1; $dte.MainWindow.Activate() } # maximized
+    $large = Until 60 { [Ide]::Maximize($dte) }
+    if (-not $large) { '      no main window after a minute' }
 }
 function Stop-VisualStudio {
     try { T { $dte.Quit() } } catch { }
