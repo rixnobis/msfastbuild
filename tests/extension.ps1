@@ -6,10 +6,11 @@ param([Parameter(Mandatory)][string]$Vsix, [string]$Work = "$env:TEMP\msfastbuil
 Install-Extension
 
 "== building a solution"
-Copy-Item "$PSScriptRoot\small" "$Work\small" -Recurse; Copy-Item "$PSScriptRoot\slow" "$Work\slow" -Recurse
-Set-Location "$Work\small"
+$folder = "$Work\sm$([char]0xe4)ll one"
+Copy-Item "$PSScriptRoot\small" $folder -Recurse; Copy-Item "$PSScriptRoot\slow" "$Work\slow" -Recurse
+Set-Location $folder
 try {
-    Start-VisualStudio "$Work\small\small.sln"
+    Start-VisualStudio "$folder\small.sln"
     $there = HasCommand
     Picture '1-open'
     Check 'the command is there' $there $true
