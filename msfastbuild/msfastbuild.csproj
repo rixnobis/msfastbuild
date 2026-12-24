@@ -19,4 +19,12 @@
     <PackageReference Include="Microsoft.Build.Utilities.Core" Version="17.11.48" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
+  <!-- fbtrack.exe goes beside msfastbuild.exe, which copies it under the names of the tools. -->
+  <Target Name="CopyFbtrack" AfterTargets="Build">
+    <MSBuild Projects="..\fbtrack\fbtrack.csproj" Targets="Restore" Properties="Configuration=$(Configuration);R=1" />
+    <MSBuild Projects="..\fbtrack\fbtrack.csproj" Targets="Build" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="FbtrackOutput" />
+    </MSBuild>
+    <Copy SourceFiles="@(FbtrackOutput)" DestinationFolder="$(OutDir)" />
+  </Target>
 </Project>

@@ -16,6 +16,7 @@ This fork drives the MSBuild and CPPTasks of the newest installed Visual Studio 
 - Solution configuration mappings (ActiveCfg) are honored per project.
 - Tool paths come from the project's ExecutablePath, so the VS 2017+ `Tools\MSVC\<version>\bin\Host*` layout works. ClangCl projects use `clang-cl.exe` with `.CompilerFamily = 'clang-cl'`.
 - `/MP` is dropped, relative paths in compiler and linker options are rooted at the project directory, and an ObjectFileName of the form `$(IntDir)prefix_%(Filename).obj` maps to `.CompilerOutputPrefix`.
+- `-t` (with `-o`) makes F5 and MSBuild see the FASTBuild as their own build, see "Visual Studio usage".
 - `-v 18` picks a Visual Studio major version. The VSIX is gone.
 - Custom build items and MASM/NASM items are reported as unsupported. Targets that NuGet packages add (copying DLLs next to the executable, for instance) are not run.
 
@@ -32,13 +33,17 @@ By default msfastbuild passes -dist to FASTBuild. This can be overridden with th
 Add one External Tools entry per configuration you build (Tools > External Tools > Add):
 
 - Command: the path to `msfastbuild.exe`
-- Arguments: `-s "$(SolutionDir)$(SolutionFileName)" -c Debug -f x64 -a"-dist -ide"`
+- Arguments: `-s "$(SolutionDir)$(SolutionFileName)" -o "$(SolutionDir)fbuild-debug.bff" -t -c Debug -f x64 -a"-dist -ide"`
 - Initial directory: `$(SolutionDir)`
 - Use Output window: checked
 
 `-ide` makes FASTBuild print errors in the form Visual Studio parses, so they are clickable in the Output window. External Tools has no macro for the active configuration, hence one entry per configuration.
 
-F5 still runs MSBuild first by default. To make it start the debugger on what msfastbuild built, set Tools > Options > Projects and Solutions > Build and Run > "On Run, when projects are out of date" to "Never build".
+With `-t`, F5 or Build after that finds every project up to date, and after an edit rebuilds only what the edit touches. MSBuild decides this from tracking files that it writes while it runs the tools, so after FASTBuild is done msfastbuild runs MSBuild once with `fbtrack.exe` in place of the compiler, linker, librarian and resource compiler. For each output FASTBuild made, and that is newer than its inputs, `fbtrack` reports what was read and written and leaves the file alone. Anything else goes to the real tool, so MSBuild finishes what FASTBuild did not build. On a solution of 53 projects and 1237 objects this takes about 13 seconds.
+
+Files compiled with a precompiled header go to the real compiler, as FASTBuild does not list what the header includes. `-t` has not been tried with ClangCl or `-u`.
+
+Without `-t`, MSBuild rebuilds everything on F5. To start the debugger on what msfastbuild built instead, set Tools > Options > Projects and Solutions > Build and Run > "On Run, when projects are out of date" to "Never build".
 
 ## Command line usage
 

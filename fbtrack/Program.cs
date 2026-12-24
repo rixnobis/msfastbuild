@@ -1,0 +1,352 @@
+// fbtrack - stands in for cl.exe, link.exe, lib.exe and rc.exe while MSBuild runs after a FASTBuild.
+//
+// MSBuild decides what is up to date from tracking files that it writes itself when it runs a tool.
+// After a FASTBuild there are none, so it would rebuild everything. msfastbuild starts MSBuild once with
+// the tool paths pointing at copies of this program. For every output FASTBuild made and that is newer
+// than its inputs, this program only reports what was read and written; MSBuild then writes its own
+// tracking files, with its own command lines. For everything else the real tool runs.
+//
+// MSFB_MANIFEST names the file msfastbuild wrote from `FBuild -showdeps` (see Track.cs).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+
+static class Program
+{
+	class Obj { public string Source; public string TLogDir; public int[] Deps; }
+
+	static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
+	static readonly Dictionary<string, string> Tools = new Dictionary<string, string>(NoCase);
+	static readonly Dictionary<string, Obj> Objects = new Dictionary<string, Obj>(NoCase);
+	static readonly Dictionary<string, string> Outputs = new Dictionary<string, string>(NoCase); // to tracking directory
+	static readonly List<KeyValuePair<string, string>> Projects = new List<KeyValuePair<string, string>>(); // directory, tracking directory
+	static readonly List<string> Files = new List<string>();
+	static readonly Dictionary<string, DateTime> Times = new Dictionary<string, DateTime>(NoCase);
+
+	static int Main()
+	{
+		string Self = Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName);
+		string Raw = SkipProgramName(Environment.CommandLine);
+		LoadManifest(Environment.GetEnvironmentVariable("MSFB_MANIFEST"));
+		string Real;
+		if (!Tools.TryGetValue(Self, out Real))
+		{
+			Console.Error.WriteLine("fbtrack : error FBT1: no real " + Self + " in MSFB_MANIFEST");
+			return 1;
+		}
+		List<string> Args = Expand(Raw);
+		switch (Path.GetFileNameWithoutExtension(Self).ToLowerInvariant())
+		{
+			case "cl": case "clang-cl": return Compile(Self, Real, Raw, Args);
+			case "rc": case "llvm-rc": return Resource(Real, Raw, Args);
+			default: return Link(Self, Real, Raw, Args);
+		}
+	}
+
+	static void LoadManifest(string Name)
+	{
+		if (string.IsNullOrEmpty(Name) || !File.Exists(Name)) return;
+		foreach (string Line in File.ReadLines(Name))
+		{
+			string[] P = Line.Split('\t');
+			if (P[0] == "F") Files.Add(P[1]);
+			else if (P[0] == "P") Projects.Add(new KeyValuePair<string, string>(P[1], P[2]));
+			else if (P[0] == "T") Tools[P[1]] = P[2];
+			else if (P[0] == "O") Outputs[P[1]] = P[2];
+			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], TLogDir = P[3], Deps = P[4].Length == 0 ? new int[0] : P[4].Split(' ').Select(int.Parse).ToArray() };
+		}
+	}
+
+	// The write time of a file, or MaxValue when it does not exist: a missing input is never up to date.
+	static DateTime TimeOf(string Name)
+	{
+		DateTime T;
+		if (!Times.TryGetValue(Name, out T))
+			Times[Name] = T = File.Exists(Name) ? File.GetLastWriteTimeUtc(Name) : DateTime.MaxValue;
+		return T;
+	}
+
+	// Why the output cannot be taken as it is, or null when it can.
+	static string Stale(string Output, IEnumerable<string> Inputs)
+	{
+		DateTime Built = TimeOf(Output);
+		if (Built == DateTime.MaxValue) return "it does not exist";
+		string Late = Inputs.FirstOrDefault(i => TimeOf(i) > Built);
+		return Late == null ? null : File.Exists(Late) ? Late + " is newer" : Late + " is missing";
+	}
+
+	static void Explain(string Output, string Why)
+	{
+		Console.WriteLine("  building " + Output + ": " + Why);
+	}
+
+	static int Compile(string Self, string Real, string Raw, List<string> Args)
+	{
+		// MSBuild puts the sources last.
+		int First = Args.Count;
+		while (First > 0 && Args[First - 1].Length > 0 && Args[First - 1][0] != '/' && Args[First - 1][0] != '-' && Path.HasExtension(Args[First - 1]))
+			First--;
+		string Fo = Args.Take(First).LastOrDefault(a => IsOption(a, "Fo")) ?? "/Fo.\\";
+		Fo = Fo.Substring(3).TrimStart(':').Trim('"');
+
+		var Done = new List<KeyValuePair<string, string>>();
+		var Left = new List<string>();
+		foreach (string Arg in Args.Skip(First))
+		{
+			string Source = Path.GetFullPath(Arg);
+			string Output = Path.GetFullPath(Fo.EndsWith("\\") || Fo.EndsWith("/") ? Fo + Path.GetFileNameWithoutExtension(Source) + ".obj" : Fo);
+			Obj O;
+			string Why = !Objects.TryGetValue(Output, out O) ? "not made by FASTBuild"
+				: !NoCase.Equals(O.Source, Source) ? "FASTBuild made it from " + O.Source
+				: Stale(Output, O.Deps.Select(d => Files[d]).Concat(new[] { Source }));
+			if (Why == null)
+				Done.Add(new KeyValuePair<string, string>(Source, Output));
+			else
+			{
+				Explain(Output, Why);
+				Left.Add(Arg);
+			}
+		}
+		if (Done.Count == 0)
+			return Run(Real, Raw);
+
+		int Result = 0;
+		if (Left.Count > 0)
+		{
+			string Rsp = Path.GetTempFileName();
+			File.WriteAllText(Rsp, string.Join(" ", Args.Take(First).Concat(Left).Select(Quote)), Encoding.Unicode);
+			Result = Run(Real, "@\"" + Rsp + "\"");
+			File.Delete(Rsp);
+		}
+
+		// One entry per source.
+		StopTracking();
+		foreach (var Group in Done.GroupBy(d => Objects[d.Value].TLogDir, NoCase))
+		{
+			StringBuilder Reads = new StringBuilder(), Writes = new StringBuilder();
+			foreach (var D in Group)
+			{
+				string Root = "^" + D.Key.ToUpperInvariant() + "\r\n";
+				Reads.Append(Root);
+				foreach (int Dep in Objects[D.Value].Deps)
+					Reads.Append(Files[Dep].ToUpperInvariant()).Append("\r\n");
+				Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
+			}
+			WriteTracking(Group.Key, Self, Reads.ToString(), Writes.ToString());
+		}
+		return Result;
+	}
+
+	// FASTBuild does not know what a .rc file includes, so the real compiler always runs. When it writes
+	// the same bytes the old time is put back, or everything linked with the .res would look out of date.
+	static int Resource(string Real, string Raw, List<string> Args)
+	{
+		string Fo = Args.LastOrDefault(a => IsOption(a, "fo"));
+		string Output = Fo == null ? null : Path.GetFullPath(Fo.Substring(3).Trim('"'));
+		if (Output == null || !File.Exists(Output))
+			return Run(Real, Raw);
+		byte[] Before = File.ReadAllBytes(Output);
+		DateTime Time = File.GetLastWriteTimeUtc(Output);
+		int Result = Run(Real, Raw);
+		if (Result == 0 && File.Exists(Output) && File.ReadAllBytes(Output).SequenceEqual(Before))
+			File.SetLastWriteTimeUtc(Output, Time);
+		return Result;
+	}
+
+	// Link and Lib: one output, one entry, under the root the tracker was given.
+	static int Link(string Self, string Real, string Raw, List<string> Args)
+	{
+		string Out = Args.LastOrDefault(a => IsOption(a, "OUT:"));
+		if (Out == null)
+			return Run(Real, Raw);
+		string Output = Path.GetFullPath(Out.Substring(5).Trim('"'));
+		string[] LibDirs = Args.Where(a => IsOption(a, "LIBPATH:")).Select(a => a.Substring(9).Trim('"'))
+			.Concat((Environment.GetEnvironmentVariable("LIB") ?? "").Split(';')).Where(d => d.Length > 0).ToArray();
+		var Inputs = new List<string>();
+		foreach (string Arg in Args)
+		{
+			string Name = Arg;
+			if (IsOption(Arg, "DEF:")) Name = Arg.Substring(5).Trim('"');
+			else if (IsOption(Arg, "MANIFESTINPUT:")) Name = Arg.Substring(15).Trim('"');
+			else if (Arg.Length == 0 || Arg[0] == '/' || Arg[0] == '-') continue;
+			string Found = new[] { Name }.Concat(LibDirs.Select(d => Path.Combine(d, Name))).FirstOrDefault(File.Exists);
+			Inputs.Add(Path.GetFullPath(Found ?? Name));
+		}
+		string Why = !Outputs.ContainsKey(Output) ? "not made by FASTBuild" : Stale(Output, Inputs);
+		if (Why != null)
+		{
+			Explain(Output, Why);
+			return Run(Real, Raw);
+		}
+		string Root = TrackingRoot();
+		if (Root == null)
+			return Run(Real, Raw);
+		StopTracking();
+		var Written = new List<string> { Output };
+		foreach (string Option in new[] { "PDB:", "IMPLIB:" })
+			Written.AddRange(Args.Where(a => IsOption(a, Option)).Select(a => Path.GetFullPath(a.Substring(1 + Option.Length).Trim('"'))).Where(File.Exists));
+		Func<IEnumerable<string>, string> Entry = l => Root + "\r\n" + string.Concat(l.Select(f => f.ToUpperInvariant() + "\r\n"));
+		WriteTracking(Outputs[Output], Self, Entry(Inputs), Entry(Written));
+		return 0;
+	}
+
+	// The name the real tool's file has, or one more file beside it, which the MSBuild task merges.
+	static void WriteTracking(string Dir, string Self, string Reads, string Writes)
+	{
+		Directory.CreateDirectory(Dir);
+		string Tool = Path.Combine(Dir, Path.GetFileNameWithoutExtension(Self));
+		string Extra = Tool + ".fb" + Process.GetCurrentProcess().Id;
+		foreach (var Kind in new[] { new[] { ".read.1.tlog", Reads }, new[] { ".write.1.tlog", Writes } })
+			File.WriteAllText((File.Exists(Tool + Kind[0]) ? Extra : Tool) + Kind[0], Kind[1], Encoding.Unicode);
+	}
+
+	// Started by the tracker, the linker leaves no trace of its lnk{...}.tmp (mt.exe writes it); started from here it does, and
+	// Visual Studio then finds an output missing on every build. The tools run in the project's directory.
+	static void ForgetTemporaries(int Child)
+	{
+		string Temp = Path.GetTempPath();
+		foreach (string Dir in Projects.Where(p => NoCase.Equals(p.Key, Environment.CurrentDirectory)).Select(p => p.Value).Distinct(NoCase).Where(Directory.Exists))
+			foreach (string Log in Directory.GetFiles(Dir, "*." + Child + "*.tlog"))
+			{
+				string[] Lines = File.ReadAllLines(Log);
+				string[] Kept = Lines.Where(l =>
+				{
+					string Name = l.StartsWith(@"\\?\") ? l.Substring(4) : l;
+					return !Name.StartsWith(Temp, StringComparison.OrdinalIgnoreCase) || File.Exists(Name);
+				}).ToArray();
+				if (Kept.Length < Lines.Length)
+					File.WriteAllLines(Log, Kept, Encoding.Unicode);
+			}
+	}
+
+	static bool IsOption(string Arg, string Name)
+	{
+		return Arg.Length > Name.Length && (Arg[0] == '/' || Arg[0] == '-') && string.Compare(Arg, 1, Name, 0, Name.Length, Name == "Fo" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase) == 0;
+	}
+
+	static int Run(string Exe, string Arguments)
+	{
+		using (Process P = Process.Start(new ProcessStartInfo(Exe, Arguments) { UseShellExecute = false }))
+		{
+			P.WaitForExit();
+			StopTracking(); // The child reports for itself.
+			ForgetTemporaries(P.Id);
+			return P.ExitCode;
+		}
+	}
+
+	[DllImport("kernel32", CharSet = CharSet.Ansi)]
+	static extern IntPtr GetProcAddress(IntPtr Module, string Name);
+	delegate int StopFunction();
+	[UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)]
+	delegate int WriteFunction(string Dir, string Name);
+
+	// MSBuild starts the tools through tracker.exe, which loads FileTracker into them. It also logs the
+	// .NET runtime and the manifest, neither of which the real tool would read, so its log is not used.
+	static T Tracker<T>(string Name) where T : class
+	{
+		foreach (ProcessModule M in Process.GetCurrentProcess().Modules)
+			if (M.ModuleName.StartsWith("FileTracker", StringComparison.OrdinalIgnoreCase))
+			{
+				IntPtr F = GetProcAddress(M.BaseAddress, Name);
+				if (F != IntPtr.Zero)
+					return Marshal.GetDelegateForFunctionPointer(F, typeof(T)) as T;
+			}
+		return null;
+	}
+
+	static void StopTracking()
+	{
+		var Stop = Tracker<StopFunction>("StopTrackingAndCleanup");
+		if (Stop != null) Stop();
+	}
+
+	// The root line ("^A.OBJ|B.OBJ") only the tracker knows, so it is asked to write its log once.
+	static string TrackingRoot()
+	{
+		var Write = Tracker<WriteFunction>("WriteContextTLogs");
+		if (Write == null) return null;
+		string Dir = Path.Combine(Path.GetTempPath(), "fbtrack" + Process.GetCurrentProcess().Id);
+		Directory.CreateDirectory(Dir);
+		try
+		{
+			Write(Dir, "root");
+			return Directory.GetFiles(Dir).SelectMany(File.ReadLines).FirstOrDefault(l => l.StartsWith("^"));
+		}
+		finally
+		{
+			Directory.Delete(Dir, true);
+		}
+	}
+
+	static List<string> Expand(string Raw)
+	{
+		var Args = new List<string>();
+		foreach (string Arg in Split(Raw))
+		{
+			if (Arg.StartsWith("@"))
+				foreach (string Line in File.ReadAllLines(Arg.Substring(1).Trim('"')))
+					Args.AddRange(Split(Line));
+			else
+				Args.Add(Arg);
+		}
+		return Args;
+	}
+
+	static string Quote(string Arg)
+	{
+		if (Arg.Length > 0 && Arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return Arg;
+		StringBuilder S = new StringBuilder("\"");
+		int Slashes = 0;
+		foreach (char C in Arg)
+		{
+			if (C == '\\') { Slashes++; continue; }
+			S.Append('\\', C == '"' ? 2 * Slashes + 1 : Slashes).Append(C);
+			Slashes = 0;
+		}
+		return S.Append('\\', 2 * Slashes).Append('"').ToString();
+	}
+
+	static string SkipProgramName(string S)
+	{
+		int I = 0;
+		if (S.StartsWith("\"")) I = S.IndexOf('"', 1) + 1;
+		else while (I < S.Length && !char.IsWhiteSpace(S[I])) I++;
+		return S.Substring(I).TrimStart();
+	}
+
+	// The C runtime's rules: 2n backslashes and a quote are n backslashes, 2n+1 are n and a literal quote.
+	static IEnumerable<string> Split(string S)
+	{
+		int I = 0;
+		while (true)
+		{
+			while (I < S.Length && char.IsWhiteSpace(S[I])) I++;
+			if (I >= S.Length) yield break;
+			StringBuilder A = new StringBuilder();
+			bool Quoted = false;
+			while (I < S.Length && (Quoted || !char.IsWhiteSpace(S[I])))
+			{
+				int Slashes = 0;
+				while (I < S.Length && S[I] == '\\') { Slashes++; I++; }
+				if (I < S.Length && S[I] == '"')
+				{
+					A.Append('\\', Slashes / 2);
+					if (Slashes % 2 == 1) A.Append('"');
+					else Quoted = !Quoted;
+					I++;
+				}
+				else
+				{
+					A.Append('\\', Slashes);
+					if (Slashes == 0) A.Append(S[I++]);
+				}
+			}
+			yield return A.ToString();
+		}
+	}
+}

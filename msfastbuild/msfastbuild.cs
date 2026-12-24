@@ -64,6 +64,10 @@ namespace msfastbuild
 		HelpText = "Compile with /Z7 where the project asks for /Zi or /ZI, so FASTBuild can cache the objects.")]
 		public bool Z7 { get; set; }
 
+		[Option('t', "track", DefaultValue = false,
+		HelpText = "With -o: after the build, run MSBuild over the solution once so it writes its tracking files. The next MSBuild or F5 then rebuilds only what changed.")]
+		public bool Track { get; set; }
+
 		[Option('v', "vs", DefaultValue = "",
 		HelpText = "Visual Studio major version to use (e.g. 18). Defaults to the newest installed.")]
 		public string VSVersion { get; set; }
@@ -77,6 +81,8 @@ namespace msfastbuild
 
 	public static class Program
 	{
+		public static string MSBuildPath = "";
+
 		static int Main(string[] args)
 		{
 			Options Opts = new Options();
@@ -98,6 +104,7 @@ namespace msfastbuild
 			}
 			Console.WriteLine("Using " + instances[0].Name + " " + instances[0].Version + " at " + instances[0].VisualStudioRootPath);
 			MSBuildLocator.RegisterInstance(instances[0]);
+			MSBuildPath = Path.Combine(instances[0].VisualStudioRootPath, "MSBuild", "Current", "Bin", "amd64", "MSBuild.exe");
 			return Start(Opts);
 		}
 
@@ -224,6 +231,7 @@ namespace msfastbuild
 			foreach(MSFBProject project in EvaluatedProjects)
 			{
 				CurrentProject = project;
+				Track.Projects.Add(project.Proj.DirectoryPath + "\t" + ProjectDirRooted(project.Proj, project.Proj.GetPropertyValue("TLogLocation")));
 				string VCTargetsPath = CurrentProject.Proj.GetPropertyValue("VCTargetsPath");
 				if(string.IsNullOrEmpty(VCTargetsPath))
 				{
@@ -289,7 +297,13 @@ namespace msfastbuild
 				File.WriteAllText(BFFOutputFilePath, Combined.ToString());
 				Console.WriteLine("Wrote " + BFFOutputFilePath + " for " + (EvaluatedProjects.Count - Failures) + "/" + EvaluatedProjects.Count + " projects.");
 				if (!CommandLineOptions.GenerateOnly && Failures == 0)
-					return ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath) ? 0 : 1;
+				{
+					if (!ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath))
+						return 1;
+					if (CommandLineOptions.Track)
+						return Track.Run(CommandLineOptions.FBPath, BFFOutputFilePath, Program.MSBuildPath, string.IsNullOrEmpty(SolutionPath) ? Path.GetFullPath(CommandLineOptions.Project) : SolutionPath, CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+					return 0;
+				}
 				return Failures == 0 ? 0 : 1;
 			}
 
@@ -530,9 +544,10 @@ namespace msfastbuild
 			string ToolExe = P.GetPropertyValue(Prefix + "ToolExe");
 			string ToolPath = P.GetPropertyValue(Prefix + "ToolPath");
 			if (string.IsNullOrEmpty(ToolExe)) ToolExe = Default;
-			if (!string.IsNullOrEmpty(ToolPath) && File.Exists(Path.Combine(ToolPath, ToolExe)))
-				return Path.GetFullPath(Path.Combine(ToolPath, ToolExe));
-			return FindTool(P, ToolExe);
+			string Found = !string.IsNullOrEmpty(ToolPath) && File.Exists(Path.Combine(ToolPath, ToolExe))
+				? Path.GetFullPath(Path.Combine(ToolPath, ToolExe)) : FindTool(P, ToolExe);
+			Track.Tools[Path.GetFileName(Found)] = Found;
+			return Found;
 		}
 
 		static string CompilerNode(string Exe, bool IsRc, Project P)
@@ -542,6 +557,7 @@ namespace msfastbuild
 				return Name;
 			Name = (IsRc ? "rc_" : "cc_") + CompilerNodeNames.Count;
 			CompilerNodeNames[Exe] = Name;
+			Track.Tools[Path.GetFileName(Exe)] = Exe;
 
 			StringBuilder S = new StringBuilder(string.Format("Compiler('{0}')\n{{\n", Name));
 			S.AppendFormat("\t.Executable = '{0}'\n", Esc(Exe));
@@ -750,6 +766,7 @@ namespace msfastbuild
 				OutDirForItem = ProjectDirRooted(ActiveProject, OutDirForItem);
 				string Input = ProjectDirRooted(ActiveProject, Item.EvaluatedInclude);
 				string FormattedCompilerOptions = string.Format("\"%1\" /Fo\"%2\" {0}", TempCompilerOptions);
+				Track.TLogDirs[OutDirForItem + Prefix + Path.GetFileNameWithoutExtension(Input) + ".obj"] = ProjectDirRooted(ActiveProject, ActiveProject.GetPropertyValue("TLogLocation"));
 				string Pch = ExcludePrecompiledHeader ? "" : PrecompiledHeaderString;
 				if(!ObjectLists.Any(el => el.AddIfMatches(Input, CC, OutDirForItem, Prefix, FormattedCompilerOptions, Pch)))
 				{
@@ -800,6 +817,7 @@ namespace msfastbuild
 				var LinkDefinitions = ActiveProject.ItemDefinitions["Link"];
 				string OutputFile = ProjectDirRooted(ActiveProject, LinkDefinitions.GetMetadataValue("OutputFile"));
 				NeedDirOf(OutputFile);
+				Track.TLogDirs[OutputFile] = ProjectDirRooted(ActiveProject, ActiveProject.GetPropertyValue("TLogLocation"));
 
 				if(HasCompileActions && !OneBff)
 				{
@@ -846,6 +864,7 @@ namespace msfastbuild
 				var LibDefinitions = ActiveProject.ItemDefinitions["Lib"];
 				string OutputFile = ProjectDirRooted(ActiveProject, LibDefinitions.GetMetadataValue("OutputFile"));
 				NeedDirOf(OutputFile);
+				Track.TLogDirs[OutputFile] = ProjectDirRooted(ActiveProject, ActiveProject.GetPropertyValue("TLogLocation"));
 
 				if(!OneBff)
 				{
