@@ -48,6 +48,8 @@ namespace msfastbuild
 
 		public static bool Run(string FBuild, string BffPath, string MSBuild, string Target, string Config, string Platform)
 		{
+			if (Host.Cancelled)
+				return false;
 			string Manifest = BffPath + ".track.txt";
 			int Count = WriteManifest(FBuild, BffPath, Manifest);
 			if (Count < 0)
@@ -56,11 +58,16 @@ namespace msfastbuild
 			return RunMSBuild(Manifest, null, null, MSBuild, Target, Config, Platform);
 		}
 
+		// The MSBuild target of the one project to build, empty for the whole solution.
+		public static string OnlyProject = "";
+
 		// With a manifest, fbtrack stands in for the tools and passes on what FASTBuild made. With a directory for calls it only
 		// writes down how the tools are called. With neither, this is a plain build.
 		public static bool RunMSBuild(string Manifest, string Calls, string Targets, string MSBuild, string Target, string Config, string Platform)
 		{
-			string Arguments = "\"" + Target + "\" /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
+			if (Host.Cancelled)
+				return false;
+			string Arguments = "\"" + Target + "\"" + (Calls == null ? OnlyProject : "") + " /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
 			if (Manifest != null)
 				MakePdbs();
 			if (Manifest != null || Calls != null)

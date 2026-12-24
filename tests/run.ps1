@@ -60,6 +60,46 @@ foreach ($case in $cases) {
         Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
     }
 }
+
+# One project of a solution, with what it needs.
+foreach ($project in 'app2', 'asm') {
+    $solution = 'hard'; $config = 'Release'
+    Fresh $solution "$solution-one-$project-msbuild"
+    $first = Written 'first' { & $msbuild hard.sln "/t:$project" /m /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
+    $all = Written 'all' { & $msbuild hard.sln /m /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
+    foreach ($mode in 'hard.bff', 'hard.ninja') {
+        "== only $project, $mode"
+        Fresh $solution "$solution-one-$project-$mode"
+        $flags = '-s', 'hard.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-x', '-o', $mode
+        Check 'the project and what it needs' (Written 'first' { & $Tool @flags -p "$project.vcxproj" }) $first
+        Select-String '^MSBuild asked|^Left to MSBuild|  building .*: ' first.log | ForEach-Object { "      $($_.Line.Trim())" }
+        Check 'then the rest of the solution' (Written 'all' { & $Tool @flags }) $all
+        Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    }
+}
+
+# A build that is stopped in the middle, the way the extension does it.
+$slow = 24
+foreach ($mode in 'slow.bff', 'slow.ninja') {
+    "== stopped, $mode"
+    $solution = 'slow'; $config = 'Release'
+    Fresh $solution "slow-$mode"
+    1..$slow | ForEach-Object { "#include <regex>`n#include <windows.h>`nint f$_(const char* s) { return std::regex_match(s, std::regex(`"a+$_`")); }" | Set-Content "f$_.cc" }
+    $flags = "-s slow.sln -c Release -f x64 -b `"$FBuild`" -x -o $mode --host msfastbuild-test"
+    $stop = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'msfastbuild-test')
+    $run = Start-Process $Tool $flags -PassThru -NoNewWindow:$false -WindowStyle Hidden
+    $null = $run.Handle
+    while (-not $run.HasExited -and @(Get-ChildItem x64\Release\*.obj -ErrorAction Ignore).Count -lt 3) { Start-Sleep -Milliseconds 50 }
+    $null = $stop.Set(); $since = [Diagnostics.Stopwatch]::StartNew()
+    Check 'it ends within 20 s' $run.WaitForExit(20000) $true
+    "      after $([int]$since.ElapsedMilliseconds) ms, with $(@(Get-ChildItem x64\Release\*.obj).Count) of $slow objects made"
+    Check 'and says it was stopped' $run.ExitCode 3
+    Check 'before it was done' (Test-Path x64\Release\slow.exe) $false
+    Check 'no tool is left running' @(Get-Process FBuild, ninja, cl, link, MSBuild -ErrorAction Ignore).Count 0
+    $stop.Dispose()
+    Check 'Visual Studio builds the rest' ((VisualStudio 'devenv') -replace ' .*') 'rc=0'
+    Check 'the program runs' (& x64\Release\slow.exe) $slow
+}
 Set-Location $PSScriptRoot
 if ($script:failed) { "$script:failed failed"; exit 1 }
 'all passed'

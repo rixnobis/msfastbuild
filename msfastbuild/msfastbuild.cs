@@ -77,8 +77,12 @@ namespace msfastbuild
 		public string Drive { get; set; }
 
 		[Option('v', "vs", DefaultValue = "",
-		HelpText = "Visual Studio major version to use (e.g. 18). Defaults to the newest installed.")]
+		HelpText = "Visual Studio to use: its major version (e.g. 18) or its directory. Defaults to the newest installed.")]
 		public string VSVersion { get; set; }
+
+		[Option("host", DefaultValue = "",
+		HelpText = "For programs that run msfastbuild: write UTF-8, and stop the build when the Windows event of this name is set.")]
+		public string HostEvent { get; set; }
 
 		[HelpOption]
 		public string GetUsage()
@@ -102,10 +106,13 @@ namespace msfastbuild
 				return 1;
 			}
 
+			if (Opts.HostEvent.Length > 0)
+				Host.Start(Opts.HostEvent);
 			var instances = MSBuildLocator.QueryVisualStudioInstances(VisualStudioInstanceQueryOptions.Default)
 				.OrderByDescending(i => i.Version).ToList();
 			if (!string.IsNullOrEmpty(Opts.VSVersion))
-				instances = instances.Where(i => i.Version.Major.ToString() == Opts.VSVersion).ToList();
+				instances = instances.Where(i => i.Version.Major.ToString() == Opts.VSVersion
+					|| string.Equals(i.VisualStudioRootPath.TrimEnd('\\'), Opts.VSVersion.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)).ToList();
 			if (!instances.Any())
 			{
 				Console.WriteLine("No Visual Studio installation found.");
@@ -115,7 +122,11 @@ namespace msfastbuild
 			MSBuildLocator.RegisterInstance(instances[0]);
 			VisualStudioPath = instances[0].VisualStudioRootPath;
 			MSBuildPath = Path.Combine(instances[0].VisualStudioRootPath, "MSBuild", "Current", "Bin", "amd64", "MSBuild.exe");
-			return Start(Opts);
+			int Result = Start(Opts);
+			if (!Host.Cancelled)
+				return Result;
+			Console.WriteLine("Cancelled.");
+			return Host.CancelledExitCode;
 		}
 
 		[MethodImpl(MethodImplOptions.NoInlining)]
@@ -426,9 +437,22 @@ namespace msfastbuild
 				if (Track.RunMSBuild(null, Calls, Targets, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform))
 					Record.SaveInputs(Calls, Settings, TrackTarget());
 			}
+			if (Host.Cancelled)
+				return Host.CancelledExitCode;
 			Plan P = Record.Read(Calls, CommandLineOptions.Z7);
+			string One = string.IsNullOrEmpty(CommandLineOptions.Solution) || string.IsNullOrEmpty(CommandLineOptions.Project) ? null : Path.GetFullPath(CommandLineOptions.Project);
+			if (One != null)
+			{
+				Track.OnlyProject = SolutionTarget(SolutionPath, One);
+				if (Track.OnlyProject == null)
+				{
+					Console.WriteLine(One + " is not in " + SolutionPath + ".");
+					return 1;
+				}
+			}
+			DateTime Start = DateTime.UtcNow;
 			if (BFFOutputFilePath.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
-				return RunNinja(P);
+				return RunNinja(P, One == null ? s => true : Record.StepsOf(Calls, One, P), Start);
 			int Before = P.Steps.Count;
 			P.Steps.RemoveAll(s => !BffWriter.CanWrite(s, P));
 			if (P.Steps.Count < Before)
@@ -436,7 +460,8 @@ namespace msfastbuild
 			P.Report();
 			if (P.Steps.Count == 0)
 				return Track.RunMSBuild(null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
-			string Bff = new BffWriter().Write(P);
+			var Writer = new BffWriter();
+			string Bff = Writer.Write(P);
 			if (!string.IsNullOrEmpty(CommandLineOptions.Drive))
 			{
 				if (!DriveMap.Mount(CommandLineOptions.Drive, BFFOutputFilePath))
@@ -453,24 +478,50 @@ namespace msfastbuild
 			// An error stops nothing: MSBuild builds what is missing and reports what is really wrong.
 			if (!CommandLineOptions.FBArgs.Contains("-nostoponerror"))
 				CommandLineOptions.FBArgs += " -nostoponerror";
-			ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath);
+			// The file always holds the whole solution, or FASTBuild would forget what it knows about the other projects.
+			var Nodes = One == null ? new List<string> { "all" } : Writer.NodesOf(P.Steps.Where(Record.StepsOf(Calls, One, P))).ToList();
+			if (Nodes.Count > 0)
+			{
+				CommandLineOptions.FBArgs += " " + string.Join(" ", Nodes);
+				ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath);
+			}
+			if (Host.Cancelled)
+				Host.RemoveUnfinished(P.Steps, Start);
 			return Track.Run(CommandLineOptions.FBPath, BFFOutputFilePath, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 		}
 
-		static int RunNinja(Plan P)
+		// How MSBuild names a project of a solution: with its solution folders, and without the characters that mean something to it.
+		static string SolutionTarget(string Solution, string Project)
+		{
+			SolutionFile Sln = SolutionFile.Parse(Solution);
+			ProjectInSolution P = Sln.ProjectsInOrder.FirstOrDefault(p => p.ProjectType != SolutionProjectType.SolutionFolder && string.Equals(Path.GetFullPath(p.AbsolutePath), Project, StringComparison.OrdinalIgnoreCase));
+			if (P == null) return null;
+			string Name = P.ProjectName;
+			while (P.ParentProjectGuid != null && Sln.ProjectsByGuid.TryGetValue(P.ParentProjectGuid, out P))
+				Name = P.ProjectName + "\\" + Name;
+			return " \"/t:" + string.Concat(Name.Select(c => "%$@;.()'".IndexOf(c) < 0 ? c : '_')) + "\"";
+		}
+
+		static int RunNinja(Plan P, Func<Step, bool> Wanted, DateTime Start)
 		{
 			P.Report();
 			string Ninja = Path.Combine(Program.VisualStudioPath, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja", "ninja.exe");
-			if (P.Steps.Count > 0)
+			List<Step> Targets = P.Steps.Where(Wanted).ToList();
+			if (Targets.Count > 0)
 			{
 				NinjaWriter.Write(P, BFFOutputFilePath, Ninja);
 				if (CommandLineOptions.GenerateOnly)
 					return 0;
 				// -k 0: errors stop nothing, as below.
-				NinjaWriter.Run(Ninja, "-k 0 -f \"" + BFFOutputFilePath + "\"", Console.WriteLine);
+				NinjaWriter.Run(Ninja, "-k 0 -f \"" + BFFOutputFilePath + "\"" + (Track.OnlyProject.Length == 0 ? "" : string.Concat(Targets.Select(s => " \"" + s.Output + "\""))), Console.WriteLine);
+				if (Host.Cancelled)
+				{
+					Host.RemoveUnfinished(P.Steps, Start);
+					return Host.CancelledExitCode;
+				}
 				Track.WriteManifest(P, NinjaWriter.Includes(Ninja, BFFOutputFilePath), BFFOutputFilePath + ".track.txt");
 			}
-			return Track.RunMSBuild(P.Steps.Count > 0 ? BFFOutputFilePath + ".track.txt" : null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+			return Track.RunMSBuild(Targets.Count > 0 ? BFFOutputFilePath + ".track.txt" : null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 		}
 
 		static string TrackTarget()
@@ -548,17 +599,16 @@ namespace msfastbuild
 		{
 			string projectDir = Path.GetDirectoryName(ProjectPath) + "\\";
 
-			string BatchFileText = VcvarsAll == "" ? "@\"" + CommandLineOptions.FBPath + "\" %*" : "@echo off\n"
-				+ "%comspec% /c \"\"" + VcvarsAll + "\" " + VcvarsArch
-				+ " && \"" + CommandLineOptions.FBPath  +"\" %*\"";
-			File.WriteAllText(projectDir + "fb.bat", BatchFileText);
+			// Only an environment needs a batch file, and one that is stopped with Ctrl+C asks a question.
+			if (VcvarsAll != "")
+				File.WriteAllText(projectDir + "fb.bat", "@echo off\n%comspec% /c \"\"" + VcvarsAll + "\" " + VcvarsArch + " && \"" + CommandLineOptions.FBPath + "\" %*\"");
 
 			Console.WriteLine("Building " + Path.GetFileNameWithoutExtension(ProjectPath));
 
 			try
 			{
 				System.Diagnostics.Process FBProcess = new System.Diagnostics.Process();
-				FBProcess.StartInfo.FileName = projectDir + "fb.bat";
+				FBProcess.StartInfo.FileName = VcvarsAll == "" ? CommandLineOptions.FBPath : projectDir + "fb.bat";
 				FBProcess.StartInfo.Arguments = "-config \"" + BffPath + "\" " + CommandLineOptions.FBArgs;
 				FBProcess.StartInfo.RedirectStandardOutput = true;
 				FBProcess.StartInfo.UseShellExecute = false;
@@ -575,7 +625,7 @@ namespace msfastbuild
 			}
 			catch (Exception e)
 			{
-				Console.WriteLine("Problem launching fb.bat. Exception: " + e.Message);
+				Console.WriteLine("Can't run " + CommandLineOptions.FBPath + ": " + e.Message);
 				return false;
 			}
 		}

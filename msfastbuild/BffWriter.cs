@@ -57,6 +57,12 @@ namespace msfastbuild
 			return Bff.ToString();
 		}
 
+		// After Write: the names to give FASTBuild for building only these steps and what they need.
+		public IEnumerable<string> NodesOf(IEnumerable<Step> Steps)
+		{
+			return Steps.Select(s => NodeOf[s.Output]).Distinct();
+		}
+
 		string NewNode(Step S)
 		{
 			string Node = S.Kind.ToString().ToLowerInvariant() + "_" + Count++;

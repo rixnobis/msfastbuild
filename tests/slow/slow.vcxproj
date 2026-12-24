@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations"><ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration></ItemGroup>
+  <PropertyGroup Label="Globals"><ProjectGuid>{8D0F6A10-1111-4A5B-9C11-000000000301}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup><OutDir>$(SolutionDir)x64\$(Configuration)\</OutDir><IntDir>x64\$(Configuration)\</IntDir></PropertyGroup>
+  <ItemDefinitionGroup><ClCompile><MultiProcessorCompilation>true</MultiProcessorCompilation><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile><Link><GenerateDebugInformation>true</GenerateDebugInformation></Link></ItemDefinitionGroup>
+  <ItemGroup><ClCompile Include="main.cc" /><ClCompile Include="f1.cc" /><ClCompile Include="f2.cc" /><ClCompile Include="f3.cc" /><ClCompile Include="f4.cc" /><ClCompile Include="f5.cc" /><ClCompile Include="f6.cc" /><ClCompile Include="f7.cc" /><ClCompile Include="f8.cc" /><ClCompile Include="f9.cc" /><ClCompile Include="f10.cc" /><ClCompile Include="f11.cc" /><ClCompile Include="f12.cc" /><ClCompile Include="f13.cc" /><ClCompile Include="f14.cc" /><ClCompile Include="f15.cc" /><ClCompile Include="f16.cc" /><ClCompile Include="f17.cc" /><ClCompile Include="f18.cc" /><ClCompile Include="f19.cc" /><ClCompile Include="f20.cc" /><ClCompile Include="f21.cc" /><ClCompile Include="f22.cc" /><ClCompile Include="f23.cc" /><ClCompile Include="f24.cc" /></ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

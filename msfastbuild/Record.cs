@@ -26,7 +26,7 @@ namespace msfastbuild
 			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
-			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform);@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
+			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
 
 		// Commands around the link want its result, and there is none yet.
 		public const string Properties = " /p:TrackFileAccess=false /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
@@ -68,6 +68,21 @@ namespace msfastbuild
 				}
 			}
 			File.WriteAllLines(Path.Combine(Dir, "inputs.txt"), new[] { Settings }.Concat(Names.Select(Stamp)));
+		}
+
+		// What one project of the solution makes: its program or library and, when there is none, whatever is in its object directory.
+		public static Func<Step, bool> StepsOf(string Dir, string Project, Plan P)
+		{
+			foreach (string List in Directory.GetFiles(Dir, "*.in"))
+			{
+				string[] L = File.ReadLines(List).First().Split('|');
+				if (!string.Equals(L[1], Project, StringComparison.OrdinalIgnoreCase)) continue;
+				string Target = L[4].Length > 0 ? Path.GetFullPath(L[4]) : "", Objects = Path.GetFullPath(L[5]);
+				Func<Step, bool> IsTarget = s => !s.Compiles && string.Equals(s.Output, Target, StringComparison.OrdinalIgnoreCase);
+				if (P.Steps.Any(IsTarget)) return IsTarget;
+				return s => s.Output.StartsWith(Objects, StringComparison.OrdinalIgnoreCase);
+			}
+			return s => false;
 		}
 
 		public static Plan Read(string Dir, bool Z7)

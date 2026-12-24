@@ -1,0 +1,58 @@
+// Host.cs - for a program that runs msfastbuild, like the Visual Studio extension: output in UTF-8, and a way to stop a build.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace msfastbuild
+{
+	public static class Host
+	{
+		public const int CancelledExitCode = 3;
+		public static volatile bool Cancelled;
+		static DateTime CancelledAt;
+
+		[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr Handler, bool Add);
+		[DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint Event, uint Group);
+
+		// The host makes a named event and sets it to stop the build.
+		public static void Start(string EventName)
+		{
+			Console.OutputEncoding = new UTF8Encoding(false);
+			SetConsoleCtrlHandler(IntPtr.Zero, false); // Programs started from here inherit whether Ctrl+C counts.
+			Console.CancelKeyPress += (Sender, E) => { E.Cancel = true; Cancel(); };
+			EventWaitHandle Stop = EventWaitHandle.OpenExisting(EventName);
+			new Thread(() =>
+			{
+				Stop.WaitOne();
+				Cancel();
+				// Ctrl+C for everything on this console. FBuild, ninja and MSBuild all stop their tools and end by themselves.
+				GenerateConsoleCtrlEvent(0, 0);
+			}) { IsBackground = true }.Start();
+		}
+
+		static void Cancel()
+		{
+			CancelledAt = DateTime.UtcNow;
+			Cancelled = true;
+		}
+
+		// A linker that was stopped leaves a file that is newer than everything it was made from.
+		public static void RemoveUnfinished(IEnumerable<Step> Steps, DateTime Start)
+		{
+			foreach (Step S in Steps)
+				foreach (string Name in S.Outputs.Where(File.Exists))
+					try
+					{
+						if (File.GetLastWriteTimeUtc(Name) >= (S.Compiles ? CancelledAt.AddSeconds(-2) : Start)) File.Delete(Name);
+					}
+					catch (Exception E) when (E is IOException || E is UnauthorizedAccessException)
+					{
+						Console.WriteLine("Can't remove " + Name + ", which may be incomplete: " + E.Message);
+					}
+		}
+	}
+}
