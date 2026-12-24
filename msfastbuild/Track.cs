@@ -49,6 +49,7 @@ namespace msfastbuild
 				if (!S.Compiles) { Lines.Append("O\t" + S.Output + "\t" + S.Call + "\n"); continue; }
 				List<string> Files;
 				if (!Includes.TryGetValue(S.Output, out Files)) continue; // Resources always go to the real rc.
+				if (Files.Any(IsImport)) { File.AppendAllText(Imports, S.Output + "\n"); continue; }
 				var Deps = new List<int>();
 				foreach (string F in Files.Concat(S.AllInputs.Skip(1)))
 				{
@@ -79,6 +80,15 @@ namespace msfastbuild
 			return Result;
 		}
 
+		// Objects with #import. The compiler names the headers it makes of a type library, but not the library, so nobody here sees
+		// that it changed. From the next build on they are left to MSBuild, which watches what the compiler reads.
+		public static string Imports;
+
+		static bool IsImport(string Name)
+		{
+			return Name.EndsWith(".tlh", StringComparison.OrdinalIgnoreCase) || Name.EndsWith(".tli", StringComparison.OrdinalIgnoreCase);
+		}
+
 		static string Save(string Output, StringBuilder Files, StringBuilder Lines)
 		{
 			File.WriteAllText(Output + ".track.txt", Files.ToString() + Lines);
@@ -106,7 +116,7 @@ namespace msfastbuild
 			var Info = new ProcessStartInfo(FBuild, "-config \"" + BffPath + "\" -showdeps all");
 			Info.UseShellExecute = false;
 			Info.RedirectStandardOutput = true;
-			Info.StandardOutputEncoding = Encoding.Default;
+			Info.StandardOutputEncoding = BffWriter.Ansi;
 			Info.WorkingDirectory = Path.GetDirectoryName(BffPath);
 
 			var Ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -143,7 +153,7 @@ namespace msfastbuild
 				if (Kind != "Object") continue;
 
 				string Source = null, Section = "";
-				bool Usable = true;
+				bool Usable = true, Imported = false;
 				var Deps = new List<int>();
 				for (int J = I + 1; J < Output.Count; J++)
 				{
@@ -157,6 +167,7 @@ namespace msfastbuild
 						Source = Dep;
 					else if (Section == "Dynamic" && DepKind == "File" || Section == "Static" && DepKind == "Object") // The latter is a .pch.
 					{
+						Imported |= IsImport(Dep);
 						int Id;
 						if (!Ids.TryGetValue(Dep, out Id))
 						{
@@ -171,6 +182,7 @@ namespace msfastbuild
 				if (Source == null || !Usable) continue;
 				string PchObject;
 				bool IsPch = PchObjects.TryGetValue(Name, out PchObject);
+				if (Imported) { File.AppendAllText(Imports, (IsPch ? PchObject : Name) + "\n"); continue; }
 				if (!Calls.TryGetValue(IsPch ? PchObject : Name, out Call)) continue;
 				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\t" + Call + "\n");
 				Count++;

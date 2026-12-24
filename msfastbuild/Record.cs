@@ -29,6 +29,8 @@ namespace msfastbuild
 			+ "  <Target Name=\"MsfastbuildRecordState\" AfterTargets=\"InitializeBuildStatus\">\n    <WriteLinesToFile File=\"$(LastBuildState)\" Lines=\"@(_ReadProjectStateLine)\" Overwrite=\"true\" Condition=\"'@(_ReadProjectStateLine)' != ''\" />\n    <Delete Files=\"$(LastBuildState)\" Condition=\"'@(_ReadProjectStateLine)' == ''\" />\n  </Target>\n"
 			// Nothing is built yet. Should it stay that way, Visual Studio must not take this for a finished build.
 			+ "  <Target Name=\"MsfastbuildRecordUnfinished\" AfterTargets=\"FinalizeBuildStatus\">\n    <Touch Files=\"$(LastBuildUnsuccessful)\" AlwaysCreate=\"true\" Condition=\"'$(LastBuildUnsuccessful)' != ''\" />\n  </Target>\n"
+			// MSBuild leaves out of its tracking files what is in these directories.
+			+ "  <Target Name=\"MsfastbuildRecordExcluded\" BeforeTargets=\"ClCompile\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).out\" Overwrite=\"true\" Lines=\"$([MSBuild]::Escape('$(ExcludePath)'))\" />\n  </Target>\n"
 			// Pre-build events may write headers, so they have to run before every build.
 			+ "  <Target Name=\"MsfastbuildRecordEvents\" AfterTargets=\"PreBuildEvent\" Condition=\"'$(PreBuildEventUseInBuild)' != 'false'\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).event\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)\" Condition=\"'%(PreBuildEvent.Command)' != ''\" />\n  </Target>\n"
 			// What the calls depend on, for StillValid.
@@ -91,25 +93,27 @@ namespace msfastbuild
 		{
 			Dictionary<string, List<string>> Read = Manifest == null ? null : Track.ReadManifest(Manifest);
 			var New = P.Steps.Where(s => s.Kind <= StepKind.Compile && File.Exists(s.Output) && File.GetLastWriteTimeUtc(s.Output) >= Start).ToList();
+			string[] AllObjects = Directory.GetFiles(Dir, "*.in").Select(f => Path.GetFullPath(File.ReadLines(f).First().Split('|')[5])).ToArray();
 			foreach (string List in Directory.GetFiles(Dir, "*.in"))
 			{
 				string[] L = File.ReadLines(List).First().Split('|');
 				string Project = Path.GetDirectoryName(L[1]), Objects = Path.GetFullPath(L[5]), Logs = Path.GetFullPath(L[6]);
 				if (!Directory.Exists(Logs)) continue;
-				Func<Step, bool> IsHere = s => Same(s.Directory, Project) || s.Output.StartsWith(Objects, StringComparison.OrdinalIgnoreCase);
+				Func<Step, bool> IsHere = s => s.Output.StartsWith(Objects, StringComparison.OrdinalIgnoreCase)
+					|| Same(s.Directory, Project) && !AllObjects.Any(o => s.Output.StartsWith(o, StringComparison.OrdinalIgnoreCase));
 				List<Step> Here = New.Where(IsHere).ToList();
 				if (Here.Count == 0) continue;
 				// The tracking files name the source, so they can't tell two objects of one source apart.
 				var Sources = new HashSet<string>(Here.Select(s => s.Inputs[0]), StringComparer.OrdinalIgnoreCase);
 				bool Twice = P.Steps.Count(s => s.Kind <= StepKind.Compile && IsHere(s) && Sources.Contains(s.Inputs[0])) > Sources.Count;
-				if (Read == null || Twice || !IsKnown(Logs, Here, Read))
+				if (Read == null || Twice || !IsKnown(Logs, Here, Read, Excluded(Path.ChangeExtension(List, ".out"), Project)))
 					foreach (string Name in Directory.GetFiles(Logs, "*.command.1.tlog").Where(IsOfCompiler))
 						File.Delete(Name);
 			}
 		}
 
 		// Whether MSBuild has everything the objects were made from in its tracking files.
-		static bool IsKnown(string Logs, List<Step> Objects, Dictionary<string, List<string>> Read)
+		static bool IsKnown(string Logs, List<Step> Objects, Dictionary<string, List<string>> Read, List<string> Left)
 		{
 			var Known = Objects.ToDictionary(s => s.Inputs[0], s => new HashSet<string>(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase); // by source
 			foreach (string Name in Directory.GetFiles(Logs, "*.read.*.tlog").Where(IsOfCompiler))
@@ -124,13 +128,31 @@ namespace msfastbuild
 						foreach (HashSet<string> C in Current) C.Add(Line);
 				}
 			}
-			// MSBuild leaves out the headers of the compiler and of Windows.
-			string[] Left = new[] { "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432" }.Select(Environment.GetEnvironmentVariable).Where(d => !string.IsNullOrEmpty(d)).Select(d => d + "\\").ToArray();
 			return Objects.All(s =>
 			{
 				List<string> Files;
 				return Read.TryGetValue(s.Output, out Files) && Files.All(f => Known[s.Inputs[0]].Contains(f) || Same(f, s.Inputs[0]) || Left.Any(d => f.StartsWith(d, StringComparison.OrdinalIgnoreCase)));
 			});
+		}
+
+		static List<string> Excluded(string List, string Project)
+		{
+			var Result = new List<string>();
+			if (File.Exists(List))
+				foreach (string Name in File.ReadAllLines(List).SelectMany(l => l.Split(';')).Where(d => d.Trim().Length > 0))
+					try { Result.Add(Path.GetFullPath(Path.Combine(Project, Name.Trim())).TrimEnd('\\') + "\\"); }
+					catch (Exception E) when (E is ArgumentException || E is NotSupportedException || E is PathTooLongException) { }
+			return Result;
+		}
+
+		// Whether a program was made after the pre-build events ran, other than by the project that has the event.
+		public static bool OtherPrograms(string Dir, Plan P, DateTime Start)
+		{
+			List<string[]> With = Events(Dir);
+			if (With.Count == 0) return false;
+			var Own = Directory.GetFiles(Dir, "*.in").Select(f => File.ReadLines(f).First().Split('|')).Where(l => l[4].Length > 0 && With.Any(e => Same(e[0], l[1]))).Select(l => Path.GetFullPath(l[4])).ToList();
+			return P.Steps.Any(s => (s.Kind == StepKind.Program || s.Kind == StepKind.Dll) && (With.Count > 1 || !Own.Contains(s.Output, StringComparer.OrdinalIgnoreCase))
+				&& File.Exists(s.Output) && File.GetLastWriteTimeUtc(s.Output) >= Start);
 		}
 
 		static bool IsOfCompiler(string Log)
@@ -183,6 +205,13 @@ namespace msfastbuild
 			// MSBuild works on several projects at once, so the calls come in a different order each time. The files written
 			// from this must not change, or everything would be built again.
 			P.Steps = P.Steps.OrderBy(s => s.Output, StringComparer.OrdinalIgnoreCase).ToList();
+			HashSet<string> Imports = new HashSet<string>(File.Exists(Track.Imports) ? File.ReadAllLines(Track.Imports) : new string[0], StringComparer.OrdinalIgnoreCase);
+			foreach (Step S in P.Steps.Where(s => Imports.Contains(s.Output)))
+			{
+				P.Skipped.Add(S.Output + " imports a type library");
+				P.Left.UnionWith(S.Outputs);
+			}
+			P.Steps.RemoveAll(s => Imports.Contains(s.Output));
 			FindLibraries(P);
 			P.Settle();
 			return P;
@@ -221,11 +250,13 @@ namespace msfastbuild
 			return new Step { Kind = Kind, Tool = C.Real, Directory = C.Cwd, Environment = C.Env.Select(e => RootedList(C, e)).ToList(), Call = C.Id };
 		}
 
+		public static readonly string[] Lists = { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH" };
+
 		// "Include directories" of a project may be relative to it, and nothing runs in its directory here.
 		static string RootedList(Call C, string Variable)
 		{
 			int At = Variable.IndexOf('=');
-			if (!new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH" }.Contains(Variable.Substring(0, At))) return Variable;
+			if (!Lists.Contains(Variable.Substring(0, At))) return Variable;
 			return Variable.Substring(0, At + 1) + string.Join(";", Variable.Substring(At + 1).Split(';').Where(d => d.Trim().Length > 0).Select(d =>
 			{
 				try { return Path.GetFullPath(Path.Combine(C.Cwd, d.Trim().Trim('"'))); }
@@ -256,7 +287,7 @@ namespace msfastbuild
 		// cl's options with a path, joined to it or as the next argument. Longer names first.
 		static readonly string[] ClPaths = { "external:I", "ifcOutput", "ifcSearchDir", "sourceDependencies:directives", "sourceDependencies", "doc", "imsvc", "AI", "FI", "FU", "Fd", "Fp", "Fa", "FR", "Fr", "Fm", "Fe", "Fi", "I" };
 
-		static readonly string[] Left = { "interface", "internalPartition", "exportHeader", "reference", "headerUnit", "ifcSearchDir", "ifcMap", "stdIfcDir", "clr", "ZW" };
+		static readonly string[] Left = { "interface", "internalPartition", "exportHeader", "reference", "headerUnit", "ifcSearchDir", "ifcMap", "stdIfcDir", "clr", "ZW", "analyze:ruleset", "fprofile-use", "fprofile-instr-use", "fsanitize-ignorelist", "clang:-fprofile-use", "clang:-fprofile-instr-use", "clang:-fsanitize-ignorelist" };
 
 		static void AddCompile(Call C, bool Z7, Plan P)
 		{
@@ -300,10 +331,18 @@ namespace msfastbuild
 			if (Forced != null)
 			{
 				// MSBuild's compiler finds it in its working directory, before any other.
-				string Other = Options.Where(o => Is(o, "I") && After(o, "I").Length > 0).Select(o => Path.Combine(After(o, "I"), Forced)).FirstOrDefault(File.Exists);
+				var Dirs = new List<string>();
+				for (int I = 0; I < Options.Count; I++)
+					foreach (string Name in new[] { "external:I", "I" })
+						if (Is(Options[I], Name)) Dirs.Add(After(Options[I], Name).Length > 0 ? After(Options[I], Name) : I + 1 < Options.Count ? Options[I + 1] : C.Cwd);
+				Dirs.AddRange(C.Env.Where(e => e.StartsWith("INCLUDE=")).SelectMany(e => RootedList(C, e).Substring(8).Split(';')).Where(d => d.Length > 0));
+				string Other = Dirs.Select(d => Path.Combine(d, Forced)).FirstOrDefault(File.Exists);
 				if (Other != null && !Same(Path.GetFullPath(Other), Rooted(C, Forced)))
 					throw new NotSupportedException(Forced + " in " + C.Cwd + " could be mistaken for " + Other);
-				Options.Add("/I" + C.Cwd);
+				// The last place to look in, so that nothing else in there is found before what was meant.
+				int At = C.Env.FindIndex(e => e.StartsWith("INCLUDE="));
+				if (At < 0) C.Env.Add("INCLUDE=" + C.Cwd);
+				else C.Env[At] += ";" + C.Cwd;
 			}
 			Options.Add("/FS"); // Every file is compiled by itself, and they share a .pdb.
 			foreach (string File_ in Files)

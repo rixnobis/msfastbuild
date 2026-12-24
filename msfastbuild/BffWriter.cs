@@ -14,16 +14,15 @@ namespace msfastbuild
 		readonly StringBuilder Bff = new StringBuilder();
 		readonly Dictionary<string, string> Compilers = new Dictionary<string, string>(NoCase);
 		readonly Dictionary<string, string> NodeOf = new Dictionary<string, string>(NoCase); // by output file
-		int Count;
 
 		// How FASTBuild names an output: a directory, then prefix, the source's name and the rest.
 		class Naming { public string Dir, Prefix, Extension; }
 
 		public static bool CanWrite(Step S, Plan P)
 		{
-			string Bad = S.Outputs.Concat(S.AllInputs).Concat(S.Options).Concat(S.SystemLibraries).FirstOrDefault(t => !IsAnsi(t) || Regex.IsMatch(t, "%[1-9]"));
+			string Bad = S.Outputs.Concat(S.AllInputs).Concat(S.Options).Concat(S.SystemLibraries).Concat(S.Environment.Where(e => Record.Lists.Contains(e.Split('=')[0]))).FirstOrDefault(t => !IsAnsi(t) || Regex.IsMatch(t, "%[1-9]"));
 			if (Bad != null)
-				P.Skipped.Add(S.Output + ": FASTBuild can't read " + Bad);
+				P.Skipped.Add(S.Output + ": FASTBuild can't read " + (Bad.Length > 200 ? "its include or library directories" : Bad));
 			else if ((S.Kind == StepKind.Compile || S.Kind == StepKind.Resource) && NameOf(S) == null)
 				P.Skipped.Add(S.Output + " is not named after its source");
 			else
@@ -32,6 +31,8 @@ namespace msfastbuild
 		}
 
 		// FASTBuild knows only bytes and gives them to Windows, which takes them for its ANSI code page. So the file is written in that.
+		public static readonly Encoding Ansi = Encoding.Default.CodePage == 65001 ? new UTF8Encoding(false) : Encoding.Default;
+
 		public static bool IsAnsi(string S)
 		{
 			return S.All(IsAnsi);
@@ -41,8 +42,8 @@ namespace msfastbuild
 		{
 			if (C < 128) return true;
 			// In some code pages the second byte of a character can be a backslash.
-			byte[] Bytes = Encoding.Default.GetBytes(new[] { C });
-			return Bytes.All(b => b >= 128) && Encoding.Default.GetString(Bytes) == C.ToString();
+			byte[] Bytes = Ansi.GetBytes(new[] { C });
+			return Bytes.All(b => b >= 128) && Ansi.GetString(Bytes) == C.ToString();
 		}
 
 		static Naming NameOf(Step S)
@@ -108,7 +109,8 @@ namespace msfastbuild
 
 		string NewNode(Step S)
 		{
-			string Node = S.Kind.ToString().ToLowerInvariant() + "_" + Count++;
+			// Named after its first file, not counted: FASTBuild builds again what comes under another name.
+			string Node = S.Kind.ToString().ToLowerInvariant() + "_" + Program.Name(S.Output.ToLowerInvariant());
 			foreach (string O in S.Outputs) NodeOf[O] = Node;
 			return Node;
 		}

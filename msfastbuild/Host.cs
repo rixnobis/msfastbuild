@@ -23,12 +23,15 @@ namespace msfastbuild
 		[DllImport("kernel32.dll")] static extern bool SetConsoleOutputCP(uint CodePage);
 
 		// The compiler prints names of files in the code page of the console, and FASTBuild and ninja read them there. This runs one
-		// of them with the code page it expects.
+		// of them with the code page it expects. Without a Line, it prints for itself.
 		public static int Run(ProcessStartInfo Info, Encoding Names, Action<string> Line)
 		{
 			Info.UseShellExecute = false;
-			Info.RedirectStandardOutput = true;
-			Info.StandardOutputEncoding = Names;
+			if (Line != null)
+			{
+				Info.RedirectStandardOutput = true;
+				Info.StandardOutputEncoding = Names;
+			}
 			uint Before = GetConsoleOutputCP();
 			Encoding Own = Console.OutputEncoding;
 			// On a console, what is printed here has to change with it. Whoever reads a pipe expects no change.
@@ -39,7 +42,7 @@ namespace msfastbuild
 				using (Process P = Process.Start(Info))
 				{
 					string Text;
-					while ((Text = P.StandardOutput.ReadLine()) != null) Line(Text);
+					while (Line != null && (Text = P.StandardOutput.ReadLine()) != null) Line(Text);
 					Wait(P);
 					return P.ExitCode;
 				}
@@ -51,12 +54,13 @@ namespace msfastbuild
 			}
 		}
 
-		// The host makes a named event and sets it to stop the build.
+		// Ctrl+C stops the tools, which belong to the same console, and this program cleans up. A host makes a named event and sets it.
 		public static void Start(string EventName)
 		{
+			Console.CancelKeyPress += (Sender, E) => { E.Cancel = true; Cancel(); };
+			if (EventName.Length == 0) return;
 			Console.OutputEncoding = new UTF8Encoding(false);
 			SetConsoleCtrlHandler(IntPtr.Zero, false); // Programs started from here inherit whether Ctrl+C counts.
-			Console.CancelKeyPress += (Sender, E) => { E.Cancel = true; Cancel(); };
 			EventWaitHandle Stop = EventWaitHandle.OpenExisting(EventName);
 			new Thread(() =>
 			{

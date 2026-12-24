@@ -34,7 +34,7 @@ namespace msfastbuild
 		{
 			string Only = OnlyProject == null ? "" : " \"/t:" + OnlyProject + "\"";
 			if (Manifest == null)
-				return Run(Only + " /m", null, null);
+				return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : ""), null, null);
 			Track.MakePdbs();
 			return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : "") + Tools(), "MSFB_MANIFEST", Manifest);
 		}
@@ -50,7 +50,7 @@ namespace msfastbuild
 			}.Select(p => ";" + p));
 			File.WriteAllText(FileName, "<Project DefaultTargets=\"Build\">\n  <ItemGroup>\n" + string.Concat(Events.Select(e =>
 				"    <P Include=\"" + Text(e[0]) + "\" Properties=\"Configuration=" + Text(e[1]) + ";Platform=" + Text(e[2]) + Solution + "\" />\n"))
-				+ "  </ItemGroup>\n  <Target Name=\"Build\">\n    <MSBuild Projects=\"@(P)\" Targets=\"SetBuildDefaultEnvironmentVariables;PreBuildEvent\" BuildInParallel=\"true\" />\n  </Target>\n</Project>\n");
+				+ "  </ItemGroup>\n  <Target Name=\"Build\">\n    <MSBuild Projects=\"@(P)\" Targets=\"PrepareForBuild;PreBuildEvent\" BuildInParallel=\"true\" />\n  </Target>\n</Project>\n");
 			return Run(" /m", null, null, FileName);
 		}
 

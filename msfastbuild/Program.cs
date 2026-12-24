@@ -102,8 +102,7 @@ namespace msfastbuild
 				Console.WriteLine(O.GetUsage());
 				return 1;
 			}
-			if (O.HostEvent.Length > 0)
-				Host.Start(O.HostEvent);
+			Host.Start(O.HostEvent);
 
 			var Instances = MSBuildLocator.QueryVisualStudioInstances(VisualStudioInstanceQueryOptions.Default)
 				.OrderByDescending(i => i.Version).ToList();
@@ -217,15 +216,21 @@ namespace msfastbuild
 			else if (!O.GenerateOnly)
 			{
 				List<string[]> Events = Record.Events(Calls);
-				if (Events.Count > 0) M.EventsDone = M.RunEvents(Events, Output + ".events.proj");
+				if (Events.Count > 0 && One == null) M.EventsDone = M.RunEvents(Events, Output + ".events.proj");
 			}
 			if (Host.Cancelled)
 				return Host.CancelledExitCode;
 			Took("command lines");
+			Track.Imports = Output + ".imports.txt";
+			if (O.AlwaysRegenerate) File.Delete(Track.Imports);
 			Plan P = Record.Read(Calls, O.Z7);
 			Func<Step, bool> Wanted = One == null ? s => true : Record.StepsOf(Calls, One, P);
 
-			DateTime Start = DateTime.UtcNow;
+			// When this program is killed, the next one has to know what was built since then.
+			string Unfinished = Output + ".unfinished";
+			DateTime Start = File.Exists(Unfinished) ? File.GetLastWriteTimeUtc(Unfinished) : DateTime.UtcNow, Now = DateTime.UtcNow;
+			if (!O.GenerateOnly && !File.Exists(Unfinished))
+				File.WriteAllText(Unfinished, "");
 			string Manifest;
 			if (Output.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
 				Manifest = RunNinja(O, P, Output, One != null, Wanted);
@@ -237,9 +242,12 @@ namespace msfastbuild
 			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Precompile && !File.Exists(s.Precompiled) && File.Exists(s.Output)))
 				File.Delete(S.Output);
 			Record.ForgetCommands(Calls, P, Start, Manifest);
+			File.Delete(Unfinished);
+			// An event may have run a program that is only now up to date.
+			M.EventsDone &= !Record.OtherPrograms(Calls, P, Start);
 			if (Host.Cancelled)
 			{
-				Host.RemoveUnfinished(P.Steps, Start);
+				Host.RemoveUnfinished(P.Steps, Now);
 				return Host.CancelledExitCode;
 			}
 			Took("build");
@@ -273,8 +281,8 @@ namespace msfastbuild
 				Bff = DriveMap.ToDrive(Bff, BffWriter.Escape);
 			}
 			// Unchanged text keeps its time, or FASTBuild would read it again.
-			if (!File.Exists(Output) || File.ReadAllText(Output, Encoding.Default) != Bff)
-				File.WriteAllText(Output, Bff, Encoding.Default);
+			if (!File.Exists(Output) || File.ReadAllText(Output, BffWriter.Ansi) != Bff)
+				File.WriteAllText(Output, Bff, BffWriter.Ansi);
 			if (O.GenerateOnly)
 				return null;
 			// The file always holds the whole solution, or FASTBuild would forget what it knows about the other projects.
@@ -287,10 +295,8 @@ namespace msfastbuild
 			Info.WorkingDirectory = Path.GetDirectoryName(Output);
 			try
 			{
-				if (Bff.Any(c => c > 127))
-					Host.Run(Info, Encoding.Default, Console.WriteLine);
-				else
-					using (Process F = Process.Start(Info)) Host.Wait(F);
+				// Names of included files can have accents when nothing in the .bff has.
+				Host.Run(Info, BffWriter.Ansi, Bff.Any(c => c > 127) ? Console.WriteLine : (Action<string>)null);
 			}
 			catch (System.ComponentModel.Win32Exception E)
 			{

@@ -65,6 +65,12 @@ foreach ($case in $cases) {
         Add-Content $case.edits[1] '// edited again'
         Check 'msfastbuild once more' ((Written 'again' { & $Tool @flags }) -replace ' .*') 'rc=0'
         Check 'then nothing in Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+        foreach ($edit in $case.edits) {
+            Add-Content $edit $(if ($edit -like '*.asm') { '; and again' } else { '// and again' })
+            Check "msfastbuild after an edit of $edit" ((Written 'again' { & $Tool @flags }) -replace ' .*') 'rc=0'
+            Check '  then nothing in Visual Studio' (VisualStudio 'devenv3') 'rc=0'
+        }
+        $null = Written 'settle' { & $Tool @flags } # What MSBuild made of its own files last time is linked by FASTBuild now.
         Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'
         Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
         Touch-Projects
@@ -182,6 +188,46 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' second.log).Count 0
     Check 'the program runs' (& .\x64\Release\app.exe) 8
     Check 'the event ran once more' ((Get-Content events.txt) -join ',') 'small Release,small Release'
+}
+
+# An event that runs a program of the same solution.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== pre-build event with a program, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-generator-$mode"
+    $app = Get-Content app.vcxproj -Raw
+    $app -replace '<ItemGroup><(ClCompile|ProjectReference) .*\r?\n', '' -replace '000000000002', '000000000003' -replace '(?=  <Import Project="\$\(VCTargetsPath\)\\Microsoft.Cpp.targets")', "  <ItemGroup><ClCompile Include=`"gen.cc`" /></ItemGroup>`n" | Set-Content gen.vcxproj -NoNewline
+    $app.Replace('<Link>', '<PreBuildEvent><Command>"$(OutDir)gen.exe" &gt; "$(ProjectDir)version.h"</Command></PreBuildEvent><Link>').Replace('<ProjectReference Include="big', '<ProjectReference Include="gen.vcxproj"><Project>{8D0F6A10-1111-4A5B-9C11-000000000003}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference><ProjectReference Include="big') | Set-Content app.vcxproj -NoNewline
+    $text = Get-Content small.sln -Raw
+    $text = $text.Replace('Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "app"', "Project(`"{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}`") = `"gen`", `"gen.vcxproj`", `"{8D0F6A10-1111-4A5B-9C11-000000000003}`"`nEndProject`nProject(`"{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}`") = `"app`"")
+    foreach ($what in 'ActiveCfg', 'Build.0') { $line = "`t`t{8D0F6A10-1111-4A5B-9C11-000000000002}.Release|x64.$what = Release|x64`n"; $text = $text.Replace("`r", '').Replace($line, $line + $line.Replace('000000000002', '000000000003')) }
+    Set-Content small.sln $text -NoNewline
+    Set-Content gen.cc "#include <cstdio>`nint main() { puts(`"#define O 4`"); }"; Set-Content other.cc "#include `"version.h`"`nint o() { return O; }"
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'the program runs' (& .\x64\Release\app.exe) 7
+    $null = Written 'settle' { & $Tool @flags }
+    (Get-Content gen.cc -Raw).Replace('O 4', 'O 5') | Set-Content gen.cc -NoNewline
+    Check 'another generator' ((Written 'second' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'what it writes is in the program' (& .\x64\Release\app.exe) 8
+}
+
+# A type library, which no list of included files names.
+foreach ($mode in 'mixed.bff', 'mixed.ninja') {
+    "== type library, $mode"
+    $solution = 'mixed'; $config = 'Release'
+    Fresh $solution "mixed-import-$mode"
+    Add-Content thing.idl "[uuid(8D0F6A10-3333-4A5B-9C11-0000000000BB), version(1.0)] library ThingLib { typedef enum Value { TheValue = 5 } Value; };"
+    Set-Content idl.cc "#import `"thing.tlb`" no_namespace`n#include <cstdio>`nint main() { printf(`"%d\n`", (int)TheValue); }"
+    $flags = '-s', 'mixed.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'the program runs' (& .\x64\Release\idl.exe) 5
+    (Get-Content thing.idl -Raw).Replace('= 5', '= 6') | Set-Content thing.idl -NoNewline
+    Check 'another type library' ((Written 'second' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'the program has it' (& .\x64\Release\idl.exe) 6
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    $null = Written 'settle' { & $Tool @flags }
+    Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'
 }
 
 "== cache"
