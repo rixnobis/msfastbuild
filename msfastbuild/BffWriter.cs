@@ -44,13 +44,29 @@ namespace msfastbuild
 					foreach (string Input in P.Steps[I].Inputs.Distinct(NoCase))
 						UsedBy[Input] = (UsedBy.ContainsKey(Input) ? UsedBy[Input] : "") + "," + I;
 
+			// The linker takes objects in the order of the project, which can matter for constructors. So a list is only as long as
+			// its members follow each other there.
+			var Place = new Dictionary<string, int>(NoCase);
+			var Run = new Dictionary<string, int>(NoCase);
+			var Compiles = P.Steps.Where(s => s.Kind == StepKind.Compile || s.Kind == StepKind.Resource).ToDictionary(s => s.Output, NoCase);
+			int Runs = 0;
+			foreach (Step Link in P.Steps.Where(s => !s.Compiles))
+			{
+				string Last = null;
+				foreach (string Input in Link.Inputs.Where(i => Compiles.ContainsKey(i) && !Place.ContainsKey(i)))
+				{
+					string This = ListOf(Compiles[Input], UsedBy);
+					if (This != Last) Runs++;
+					Last = This;
+					Place[Input] = Place.Count;
+					Run[Input] = Runs;
+				}
+			}
+
 			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Precompile))
 				WritePrecompile(S);
-			foreach (var Group in P.Steps.Where(s => s.Kind == StepKind.Compile || s.Kind == StepKind.Resource).GroupBy(s =>
-			{
-				Naming N = NameOf(s);
-				return string.Join("\n", Compiler(s), Options(s), N.Dir, N.Prefix, N.Extension, s.Precompiled, UsedBy.ContainsKey(s.Output) ? UsedBy[s.Output] : "");
-			}))
+			foreach (var Group in Compiles.Values.OrderBy(s => Place.ContainsKey(s.Output) ? Place[s.Output] : int.MaxValue).ThenBy(s => s.Output, NoCase)
+				.GroupBy(s => ListOf(s, UsedBy) + "\n" + (Run.ContainsKey(s.Output) ? Run[s.Output] : 0)))
 				WriteObjects(Group.ToList());
 			foreach (Step S in P.Steps.Where(s => !s.Compiles))
 				WriteLink(S);
@@ -62,6 +78,13 @@ namespace msfastbuild
 		public IEnumerable<string> NodesOf(IEnumerable<Step> Steps)
 		{
 			return Steps.Select(s => NodeOf[s.Output]).Distinct();
+		}
+
+		// Objects can be in one list when this is the same for them.
+		string ListOf(Step S, Dictionary<string, string> UsedBy)
+		{
+			Naming N = NameOf(S);
+			return string.Join("\n", Compiler(S), Options(S), N.Dir, N.Prefix, N.Extension, S.Precompiled, UsedBy.ContainsKey(S.Output) ? UsedBy[S.Output] : "");
 		}
 
 		string NewNode(Step S)
@@ -96,7 +119,7 @@ namespace msfastbuild
 			// Libraries from elsewhere stay in the options, where FASTBuild finds them too.
 			var Nodes = S.Inputs.Select(i => NodeOf.ContainsKey(i) ? NodeOf[i] : i.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) ? null : i).Where(n => n != null).Distinct(NoCase);
 			var Others = S.Inputs.Where(i => !NodeOf.ContainsKey(i) && i.EndsWith(".lib", StringComparison.OrdinalIgnoreCase)).Concat(S.SystemLibraries);
-			string Inputs = string.Join(", ", Nodes.Select(Text)), Options_ = "\"%1\" /OUT:\"%2\" " + string.Join(" ", S.Options.Concat(Others).Select(Quote)), Node = NewNode(S);
+			string Inputs = string.Join(", ", Nodes.Select(Text)), Options_ = "/OUT:\"%2\" " + string.Join(" ", S.Options.Select(Quote)) + " " + (S.LibrariesFirst ? string.Join(" ", Others.Select(Quote)) + " \"%1\"" : "\"%1\" " + string.Join(" ", Others.Select(Quote))), Node = NewNode(S);
 			if (S.Kind == StepKind.Library)
 			{
 				// FASTBuild wants a compiler here also when the library is made of objects compiled elsewhere.
@@ -114,9 +137,7 @@ namespace msfastbuild
 			if (Compilers.TryGetValue(Key, out Name))
 				return Name;
 			// Named after what it is. FASTBuild compiles again what is built with a compiler of another name.
-			using (var Hash = System.Security.Cryptography.SHA256.Create())
-				Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + BitConverter.ToString(Hash.ComputeHash(Encoding.UTF8.GetBytes(Key)), 0, 6).Replace("-", "").ToLowerInvariant();
-			Compilers[Key] = Name;
+			Compilers[Key] = Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + Program.Name(Key);
 			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}}}\n\n", Name, Text(S.Tool), Env, CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
 			return Name;
 		}

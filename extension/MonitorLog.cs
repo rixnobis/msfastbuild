@@ -37,7 +37,7 @@ namespace msfastbuild.Extension
 	public sealed class BuildLog
 	{
 		public const string LocalName = "local";
-		public static readonly string DefaultFile = Path.Combine(Path.GetTempPath(), "FastBuild", "FastBuildLog.log");
+		public static readonly string DefaultFile = Path.Combine(BuildRunner.Temp, "FastBuild", "FastBuildLog.log");
 
 		readonly string FileName;
 		string FirstLine = "";

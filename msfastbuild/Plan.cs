@@ -20,6 +20,8 @@ namespace msfastbuild
 		public List<string> Inputs = new List<string>();      // The source file, or what is linked.
 		public List<string> SystemLibraries = new List<string>(); // Bare names the linker finds by itself.
 		public string Output;
+		public string Call; // Stands for the options and environment MSBuild used, to see later whether it still uses them.
+		public bool LibrariesFirst; // Whether libraries from elsewhere come before what other steps make.
 		public string Precompiled; // The .pch: a second output of Precompile, an input of a Compile that uses it.
 		public string ImportLibrary; // A second output of Dll, sometimes of Program.
 

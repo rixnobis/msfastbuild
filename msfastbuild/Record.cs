@@ -15,7 +15,7 @@ namespace msfastbuild
 	{
 		class Call
 		{
-			public string Tool = "", Real = "", Cwd = "";
+			public string Tool = "", Real = "", Cwd = "", Id = "";
 			public readonly List<string> Env = new List<string>();
 			public readonly List<string> Args = new List<string>();
 		}
@@ -25,11 +25,13 @@ namespace msfastbuild
 		// and only from the first of the four tools on is tracking off.
 		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
 			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <PropertyGroup><TrackFileAccess>false</TrackFileAccess></PropertyGroup>\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
+			// MSBuild builds everything again after a change of toolset, by what this file said the last time. The last pass wants to see that.
+			+ "  <Target Name=\"MsfastbuildRecordState\" AfterTargets=\"InitializeBuildStatus\">\n    <WriteLinesToFile File=\"$(LastBuildState)\" Lines=\"@(_ReadProjectStateLine)\" Overwrite=\"true\" Condition=\"'@(_ReadProjectStateLine)' != ''\" />\n    <Delete Files=\"$(LastBuildState)\" Condition=\"'@(_ReadProjectStateLine)' == ''\" />\n  </Target>\n"
 			// Nothing is built yet. Should it stay that way, Visual Studio must not take this for a finished build.
 			+ "  <Target Name=\"MsfastbuildRecordUnfinished\" AfterTargets=\"FinalizeBuildStatus\">\n    <Touch Files=\"$(LastBuildUnsuccessful)\" AlwaysCreate=\"true\" Condition=\"'$(LastBuildUnsuccessful)' != ''\" />\n  </Target>\n"
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
-			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
+			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'))|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(TLogLocation)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
 
 		// Commands around the link want its result, and there is none yet.
 		public const string Properties = " /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
@@ -48,8 +50,7 @@ namespace msfastbuild
 			return (File.Exists(Name) ? File.GetLastWriteTimeUtc(Name).Ticks : 0) + "|" + Name;
 		}
 
-		// Called when the calls are complete.
-		public static void SaveInputs(string Dir, string Settings, MSBuild M)
+		public static void SaveInputs(string Dir, string Settings, MSBuild M, bool Complete)
 		{
 			var Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { M.Target };
 			foreach (string List in Directory.GetFiles(Dir, "*.in"))
@@ -71,7 +72,28 @@ namespace msfastbuild
 						catch (Exception E) when (E is ArgumentException || E is NotSupportedException || E is PathTooLongException) { } // No file name, so no file.
 				}
 			}
-			File.WriteAllLines(Path.Combine(Dir, "inputs.txt"), new[] { Settings }.Concat(Names.Select(Stamp)));
+			if (Complete)
+				File.WriteAllLines(Path.Combine(Dir, "inputs.txt"), new[] { Settings }.Concat(Names.Select(Stamp)));
+		}
+
+		// MSBuild only calls the compiler for what is out of date, and an object FASTBuild just made is not. Its tracking files
+		// would never hear of an #include that is new. Without this file it calls the compiler for the whole project.
+		public static void ForgetCommands(string Dir, Plan P, DateTime Start)
+		{
+			var New = P.Steps.Where(s => s.Kind <= StepKind.Compile && File.Exists(s.Output) && File.GetLastWriteTimeUtc(s.Output) >= Start).ToList();
+			foreach (string List in Directory.GetFiles(Dir, "*.in"))
+			{
+				string[] L = File.ReadLines(List).First().Split('|');
+				string Project = Path.GetDirectoryName(L[1]), Objects = Path.GetFullPath(L[5]), Logs = Path.GetFullPath(L[6]);
+				if (Directory.Exists(Logs) && New.Any(s => Same(s.Directory, Project) || s.Output.StartsWith(Objects, StringComparison.OrdinalIgnoreCase)))
+					foreach (string Name in Directory.GetFiles(Logs, "*.command.1.tlog").Where(n => Same(Path.GetFileName(n).Split('.')[0], "cl") || Same(Path.GetFileName(n).Split('.')[0], "clang-cl")))
+						File.Delete(Name);
+			}
+		}
+
+		static bool Same(string A, string B)
+		{
+			return string.Equals(A, B, StringComparison.OrdinalIgnoreCase);
 		}
 
 		// What one project of the solution makes: its program or library and, when there is none, whatever is in its object directory.
@@ -129,6 +151,7 @@ namespace msfastbuild
 					case "tool": C.Tool = Value; break;
 					case "real": C.Real = Value; break;
 					case "cwd": C.Cwd = Value; break;
+					case "call": C.Id = Value; break;
 					case "env": C.Env.Add(Value); break;
 					case "arg": C.Args.Add(Value); break;
 				}
@@ -138,7 +161,7 @@ namespace msfastbuild
 
 		static Step NewStep(Call C, StepKind Kind)
 		{
-			return new Step { Kind = Kind, Tool = C.Real, Directory = C.Cwd, Environment = C.Env };
+			return new Step { Kind = Kind, Tool = C.Real, Directory = C.Cwd, Environment = C.Env, Call = C.Id };
 		}
 
 		static string Rooted(Call C, string Name)
@@ -276,6 +299,8 @@ namespace msfastbuild
 			{
 				var Dirs = new[] { S.Directory }.Concat(S.Options.Where(o => o.StartsWith("/LIBPATH:")).Select(o => o.Substring(9))).ToList();
 				var Names = S.Inputs;
+				string FirstLibrary = Names.FirstOrDefault(n => n.EndsWith(".lib", StringComparison.OrdinalIgnoreCase));
+				S.LibrariesFirst = FirstLibrary != null && !Dirs.Any(d => Made.Contains(Path.GetFullPath(Path.Combine(d, FirstLibrary.Replace('/', '\\')))));
 				S.Inputs = new List<string>();
 				foreach (string Name in Names)
 				{

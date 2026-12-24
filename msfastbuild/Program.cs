@@ -8,7 +8,10 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 using CommandLine;
 using CommandLine.Text;
@@ -131,28 +134,55 @@ namespace msfastbuild
 				return 1;
 			}
 			var M = new MSBuild(Path.Combine(VisualStudio, "MSBuild", "Current", "Bin", "amd64", "MSBuild.exe"), Target, O.Config, O.Platform);
-			try
+			string Output = O.Output.Length > 0 ? Path.GetFullPath(O.Output) : DefaultOutput(Target, O.Config, O.Platform);
+			using (var Alone = new Mutex(false, "msfastbuild-" + Name(Output.ToLowerInvariant())))
 			{
-				return Run(O, M);
+				if (!Enter(Alone))
+				{
+					Console.WriteLine("Another msfastbuild builds this. Waiting for it.");
+					while (!Enter(Alone))
+						if (Host.Cancelled) return Host.CancelledExitCode;
+				}
+				try
+				{
+					return Run(O, M, Output);
+				}
+				catch (Exception E) when (!O.GenerateOnly)
+				{
+					Console.WriteLine("MSBuild builds alone: " + (E is NotSupportedException ? E.Message : E.ToString()));
+					return M.Build() ? 0 : 1;
+				}
+				finally
+				{
+					Alone.ReleaseMutex();
+				}
 			}
-			catch (Exception E) when (!O.GenerateOnly)
-			{
-				Console.WriteLine("msfastbuild failed, so MSBuild builds alone: " + E);
-				return M.Build() ? 0 : 1;
-			}
+		}
+
+		// A short name that stands for a text.
+		public static string Name(string Text)
+		{
+			using (var Hash = SHA256.Create())
+				return BitConverter.ToString(Hash.ComputeHash(Encoding.UTF8.GetBytes(Text)), 0, 6).Replace("-", "").ToLowerInvariant();
+		}
+
+		static bool Enter(Mutex M)
+		{
+			try { return M.WaitOne(500); }
+			catch (AbandonedMutexException) { return true; }
 		}
 
 		// Beside Visual Studio's own files about the solution. The extension uses the same name.
 		static string DefaultOutput(string Target, string Config, string Platform)
 		{
 			string Name = Path.GetFileNameWithoutExtension(Target) + "-" + Config + "-" + Platform;
-			return Path.Combine(Path.GetDirectoryName(Target), ".vs", "msfastbuild", Regex.Replace(Name, @"[^\w.-]", "_") + ".bff");
+			// Each has a directory, as only one FBuild can run in one.
+			return Path.Combine(Path.GetDirectoryName(Target), ".vs", "msfastbuild", Regex.Replace(Name, @"[^\w.-]", "_"), "build.bff");
 		}
 
 		[MethodImpl(MethodImplOptions.NoInlining)] // MSBuild's types are only there after RegisterInstance.
-		static int Run(Options O, MSBuild M)
+		static int Run(Options O, MSBuild M, string Output)
 		{
-			string Output = O.Output.Length > 0 ? Path.GetFullPath(O.Output) : DefaultOutput(M.Target, O.Config, O.Platform);
 			Directory.CreateDirectory(Path.GetDirectoryName(Output));
 			string One = O.Solution.Length == 0 || O.Project.Length == 0 ? null : Path.GetFullPath(O.Project);
 			if (One != null && (M.OnlyProject = SolutionTarget(M.Target, One)) == null)
@@ -171,8 +201,9 @@ namespace msfastbuild
 				Console.WriteLine("Asking MSBuild for its command lines");
 				File.WriteAllText(Output + ".record.targets", Record.Targets);
 				// A step that fails here gets its second chance in the last pass, and the calls after it are asked for again next time.
-				if (M.Record(Calls, Output + ".record.targets"))
-					Record.SaveInputs(Calls, Settings, M);
+				bool Complete = M.Record(Calls, Output + ".record.targets");
+				if (!Host.Cancelled)
+					Record.SaveInputs(Calls, Settings, M, Complete);
 			}
 			if (Host.Cancelled)
 				return Host.CancelledExitCode;
@@ -187,6 +218,7 @@ namespace msfastbuild
 				Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
 			if (O.GenerateOnly)
 				return 0;
+			Record.ForgetCommands(Calls, P, Start);
 			if (Host.Cancelled)
 			{
 				Host.RemoveUnfinished(P.Steps, Start);
@@ -228,7 +260,7 @@ namespace msfastbuild
 			Info.WorkingDirectory = Path.GetDirectoryName(Output);
 			try
 			{
-				using (Process F = Process.Start(Info)) F.WaitForExit();
+				using (Process F = Process.Start(Info)) Host.Wait(F);
 			}
 			catch (System.ComponentModel.Win32Exception E)
 			{
@@ -245,6 +277,9 @@ namespace msfastbuild
 			if (Targets.Count == 0)
 				return null;
 			string Ninja = Path.Combine(VisualStudio, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja", "ninja.exe");
+			Step Compile = P.Steps.FirstOrDefault(s => s.Kind <= StepKind.Compile);
+			if (Compile != null && !NinjaWriter.IsUnderstood(Compile, Path.GetDirectoryName(Output)))
+				throw new NotSupportedException("ninja needs a compiler that can speak English, with the English language pack of Visual Studio");
 			NinjaWriter.Write(P, Output, Ninja);
 			if (O.GenerateOnly)
 				return null;

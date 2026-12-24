@@ -25,7 +25,7 @@ namespace msfastbuild
 		// Asks how the tools would be called. Nothing is compiled.
 		public bool Record(string Calls, string Targets)
 		{
-			return Run(" /m " + Tools() + msfastbuild.Record.Properties + " \"/p:ForceImportAfterCppTargets=" + Targets + "\"", "MSFB_CALLS", Calls);
+			return Run(" /m " + Tools() + msfastbuild.Record.Properties + " \"/p:ForceImportAfterCppTargets=" + Escape(Targets) + "\"", "MSFB_CALLS", Calls);
 		}
 
 		// The last pass. With a manifest, fbtrack passes on what is built already and runs the real tools for the rest.
@@ -42,15 +42,21 @@ namespace msfastbuild
 		{
 			if (Host.Cancelled)
 				return false;
-			var Info = new ProcessStartInfo(Exe, "\"" + Target + "\"" + Arguments + " /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"");
+			var Info = new ProcessStartInfo(Exe, "\"" + Target + "\"" + Arguments + " /nr:false /nologo /v:m \"/p:Configuration=" + Escape(Config) + "\" \"/p:Platform=" + Escape(Platform) + "\"");
 			Info.UseShellExecute = false;
 			if (Name != null)
 				Info.EnvironmentVariables[Name] = Value;
 			using (Process P = Process.Start(Info))
 			{
-				P.WaitForExit();
+				Host.Wait(P);
 				return P.ExitCode == 0;
 			}
+		}
+
+		// MSBuild reads %20 as a space and a semicolon as the end.
+		static string Escape(string S)
+		{
+			return S.Replace("%", "%25").Replace(";", "%3B");
 		}
 
 		static readonly string[] Names = { "cl.exe", "link.exe", "lib.exe", "rc.exe", "clang-cl.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe" };
@@ -64,7 +70,7 @@ namespace msfastbuild
 			Directory.CreateDirectory(Dir);
 			foreach (string Name in Names.Select(n => Path.Combine(Dir, n)).Where(n => !File.Exists(n)))
 				File.Copy(Stub, Name);
-			return string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + Dir + "\""))
+			return string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + Escape(Dir) + "\""))
 				+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
 		}
 
@@ -80,6 +86,16 @@ namespace msfastbuild
 			using (var Collection = new ProjectCollection(Globals))
 			{
 				Project P = Collection.LoadProject(Project);
+				foreach (string Tool in new[] { "CL", "Link", "Lib", "RC" })
+				{
+					// fbtrack takes the first tool on the path, and only knows these names.
+					string Dir = P.GetPropertyValue(Tool + "ToolPath"), Name = P.GetPropertyValue(Tool + "ToolExe");
+					if (Name.Length == 0) Name = Tool.ToLowerInvariant() + ".exe";
+					string First = P.GetPropertyValue("ExecutablePath").Split(';').Where(d => d.Length > 0).Select(d => Path.Combine(d, Name)).FirstOrDefault(File.Exists);
+					if (!Names.Contains(Name, StringComparer.OrdinalIgnoreCase) || Dir.Length > 0 && File.Exists(Path.Combine(Dir, Name))
+						&& (First == null || !string.Equals(Path.GetFullPath(Path.Combine(Dir, Name)), Path.GetFullPath(First), StringComparison.OrdinalIgnoreCase)))
+						throw new NotSupportedException(Path.GetFileName(Project) + " has a " + Name + " of its own at " + Dir);
+				}
 				return P.Imports.Select(i => i.ImportedProject.FullPath).Concat(new[] { Project }).ToList();
 			}
 		}

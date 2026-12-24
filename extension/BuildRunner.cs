@@ -26,7 +26,7 @@ namespace msfastbuild.Extension
 			get
 			{
 				string Name = Path.GetFileNameWithoutExtension(Solution) + "-" + Configuration + "-" + Platform;
-				return Path.Combine(Path.GetDirectoryName(Solution), ".vs", "msfastbuild", Regex.Replace(Name, @"[^\w.-]", "_") + ".bff");
+				return Path.Combine(Path.GetDirectoryName(Solution), ".vs", "msfastbuild", Regex.Replace(Name, @"[^\w.-]", "_"), "build.bff");
 			}
 		}
 
@@ -61,9 +61,12 @@ namespace msfastbuild.Extension
 		public const int CancelledExitCode = 3;
 		static readonly TimeSpan Patience = TimeSpan.FromSeconds(15);
 
+		public static readonly string Temp = Path.Combine(Path.GetTempPath(), "msfastbuild", Process.GetCurrentProcess().Id.ToString());
+
 		readonly object Lock = new object();
 		EventWaitHandle Stop;
 		CancellationTokenSource Kill;
+		KillJob Current;
 
 		// The exit code of msfastbuild. Line is called from other threads.
 		public async Task<int> RunAsync(string Tool, BuildRequest R, Action<string> Line)
@@ -75,7 +78,7 @@ namespace msfastbuild.Extension
 			using (var Job = new KillJob())
 			using (var P = new Process())
 			{
-				lock (Lock) { Stop = Stop_; Kill = Kill_; }
+				lock (Lock) { Stop = Stop_; Kill = Kill_; Current = Job; }
 				try
 				{
 					P.StartInfo = new ProcessStartInfo(Tool, R.Arguments(EventName))
@@ -83,6 +86,10 @@ namespace msfastbuild.Extension
 						UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
 						StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = Path.GetDirectoryName(R.Solution)
 					};
+					// FBuild writes its log for the window there. With one place for all, two Visual Studios would show the same build.
+					RemoveOldTemp();
+					Directory.CreateDirectory(Temp);
+					P.StartInfo.EnvironmentVariables["FASTBUILD_TEMP_PATH"] = Temp;
 					foreach (var E in R.Environment) P.StartInfo.EnvironmentVariables[E.Key] = E.Value;
 					var Exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 					P.EnableRaisingEvents = true;
@@ -109,9 +116,24 @@ namespace msfastbuild.Extension
 				}
 				finally
 				{
-					lock (Lock) { Stop = null; Kill = null; }
+					lock (Lock) { Stop = null; Kill = null; Current = null; }
 				}
 			}
+		}
+
+		static void RemoveOldTemp()
+		{
+			string All = Path.GetDirectoryName(Temp);
+			if (!Directory.Exists(All)) return;
+			foreach (string Dir in Directory.GetDirectories(All))
+				try
+				{
+					int Id;
+					if (!int.TryParse(Path.GetFileName(Dir), out Id)) continue;
+					try { Process.GetProcessById(Id).Dispose(); }
+					catch (ArgumentException) { Directory.Delete(Dir, true); }
+				}
+				catch (Exception E) when (E is IOException || E is UnauthorizedAccessException) { }
 		}
 
 		// Asks first, so nobody leaves half a file. What is still there after a while is killed.
@@ -122,6 +144,17 @@ namespace msfastbuild.Extension
 				if (Stop == null) return;
 				Stop.Set();
 				Kill.CancelAfter(Patience);
+			}
+		}
+
+		// For the end of Visual Studio: msfastbuild was asked to stop and cleans up, so it isn't killed.
+		public void LetGo()
+		{
+			lock (Lock)
+			{
+				if (Stop == null) return;
+				Stop.Set();
+				Current.Release();
 			}
 		}
 

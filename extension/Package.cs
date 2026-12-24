@@ -38,6 +38,8 @@ namespace msfastbuild.Extension
 		IVsOutputWindowPane RawPane;
 		ErrorListProvider Errors;
 		uint PriorityCookie;
+		BuildEvents BuildEvents; // Kept, or its events stop.
+		bool OwnBuild; // The build Visual Studio does after ours.
 		bool Building;
 		KeyValuePair<Guid, uint>? PassOn; // The command given back to Visual Studio.
 
@@ -48,6 +50,10 @@ namespace msfastbuild.Extension
 			await JoinableTaskFactory.SwitchToMainThreadAsync(Cancellation);
 			Dte = (DTE2)await GetServiceAsync(typeof(DTE));
 			Errors = new ErrorListProvider(this) { ProviderName = "FASTBuild", ProviderGuid = CommandSet };
+
+			BuildEvents = Dte.Events.BuildEvents;
+			BuildEvents.OnBuildBegin += (Scope, Action) => { if (!OwnBuild) Errors.Tasks.Clear(); };
+			BuildEvents.OnBuildDone += (Scope, Action) => OwnBuild = false;
 
 			var Menu = (OleMenuCommandService)await GetServiceAsync(typeof(IMenuCommandService));
 			Add(Menu, Commands.BuildSolution, () => Build("", BuildInVisualStudio), C => { C.Visible = true; C.Enabled = CanBuild(); });
@@ -76,7 +82,7 @@ namespace msfastbuild.Extension
 			ThreadHelper.ThrowIfNotOnUIThread();
 			if (Disposing)
 			{
-				Runner.Cancel();
+				Runner.LetGo();
 				if (Errors != null) Errors.Dispose();
 			}
 			base.Dispose(Disposing);
@@ -175,6 +181,7 @@ namespace msfastbuild.Extension
 
 				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
 				var R = new BuildRequest { Solution = Dte.Solution.FullName, Project = Project, Configuration = Config.Name, Platform = Config.PlatformName, VisualStudio = InstallDirectory() };
+				string Where = R.Solution + "|" + R.Configuration + "|" + R.Platform;
 				Set.Apply(R, Path.Combine(ToolDirectory, "FBuild.exe"));
 				Print("Building " + (Project.Length > 0 ? Path.GetFileNameWithoutExtension(Project) : Path.GetFileNameWithoutExtension(R.Solution)) + ", " + R.Configuration + "|" + R.Platform);
 				Status.SetText("Building with FASTBuild");
@@ -195,7 +202,10 @@ namespace msfastbuild.Extension
 				Status.SetText(Result);
 				// Errors in the code were found by the compiler Visual Studio would use, so there is no point in asking again.
 				Pass = Code != BuildRunner.CancelledExitCode && !Wrong;
-				if (!Pass || Found.Count > 0) ShowErrors(Found.Values, Wrong);
+				// What FASTBuild could not build and MSBuild then could is no error.
+				ShowErrors(Found.Values.Where(d => Code != 0 || !d.IsError), Wrong);
+				var Now = Dte.Solution.IsOpen ? (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration : null;
+				if (Now == null || Dte.Solution.FullName + "|" + Now.Name + "|" + Now.PlatformName != Where) Pass = false;
 			}
 			catch (Exception E) when (!ErrorHandler.IsCriticalException(E))
 			{
@@ -209,7 +219,9 @@ namespace msfastbuild.Extension
 				var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
 				if (W != null) W.View.CancelButton.IsEnabled = false;
 			}
-			if (Pass) Then();
+			if (!Pass) return;
+			OwnBuild = true;
+			Then();
 		}
 
 		string InstallDirectory()
@@ -281,16 +293,22 @@ namespace msfastbuild.Extension
 			ThreadHelper.ThrowIfNotOnUIThread();
 			const int NotMine = (int)Microsoft.VisualStudio.OLE.Interop.Constants.OLECMDERR_E_NOTSUPPORTED;
 			if (Group != VSConstants.GUID_VSStandardCommandSet97) return NotMine;
-			if (Id != (uint)VSConstants.VSStd97CmdID.BuildSln && Id != (uint)VSConstants.VSStd97CmdID.BuildSel && Id != (uint)VSConstants.VSStd97CmdID.Start && Id != (uint)VSConstants.VSStd97CmdID.StartNoDebug) return NotMine;
+			bool One = Id == (uint)VSConstants.VSStd97CmdID.BuildSel || Id == (uint)VSConstants.VSStd97CmdID.BuildCtx;
+			bool Mine = One || Id == (uint)VSConstants.VSStd97CmdID.BuildSln || Id == (uint)VSConstants.VSStd97CmdID.Start || Id == (uint)VSConstants.VSStd97CmdID.StartNoDebug
+				|| Id == (uint)VSConstants.VSStd97CmdID.StepInto || Id == (uint)VSConstants.VSStd97CmdID.StepOver;
+			bool Other = Id == (uint)VSConstants.VSStd97CmdID.RebuildSln || Id == (uint)VSConstants.VSStd97CmdID.RebuildSel || Id == (uint)VSConstants.VSStd97CmdID.RebuildCtx
+				|| Id == (uint)VSConstants.VSStd97CmdID.CleanSln || Id == (uint)VSConstants.VSStd97CmdID.CleanSel || Id == (uint)VSConstants.VSStd97CmdID.CleanCtx;
+			// Two builds at once would write the same files.
+			if (Building && (Mine || Other)) return VSConstants.S_OK;
+			if (!Mine) return NotMine;
 			var This = new KeyValuePair<Guid, uint>(Group, Id);
-			bool Mine = !PassOn.Equals(This);
+			bool Back = PassOn.Equals(This);
 			PassOn = null;
-			if (!Mine || !((Options)GetDialogPage(typeof(Options))).BeforeVisualStudio) return NotMine;
-			if (Building) return VSConstants.S_OK;
+			if (Back || !((Options)GetDialogPage(typeof(Options))).BeforeVisualStudio) return NotMine;
 			if (!CanBuild()) return NotMine;
 
 			string Project = "";
-			if (Id == (uint)VSConstants.VSStd97CmdID.BuildSel)
+			if (One)
 			{
 				Project P = SelectedProject();
 				if (P == null) return NotMine;

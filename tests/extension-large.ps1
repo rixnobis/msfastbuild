@@ -20,7 +20,7 @@ try {
     Check 'the command is there' (HasCommand) $true
     Check 'the configuration' (T { [Ide]::Configure($dte, 'Release', 'x64') }) 'Release|x64'
     Timed 'the first build' 'FASTBuild.BuildSolution' 5400
-    Copy-Item "$env:TEMP\FastBuild\FastBuildLog.log" $Work
+    Get-ChildItem "$env:TEMP\msfastbuild" -Recurse -Filter FastBuildLog.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Copy-Item -Destination $Work
     Picture '1-built'
     Check 'then Visual Studio finds nothing to do' ((Summary) -match $Want) $true
     T { [Ide]::Option($dte, 'BeforeVisualStudio', $true) }

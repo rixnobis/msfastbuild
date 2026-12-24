@@ -90,6 +90,48 @@ foreach ($project in 'app2', 'asm') {
     }
 }
 
+# Edits that change what a build depends on, and not only when.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== dependencies, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-dependencies-$mode"
+    # The library is only named in the source, and an option comes from the environment.
+    (Get-Content app.vcxproj -Raw).Replace('</Project></ProjectReference>', '</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>').Replace('<Link>', '<Link><AdditionalLibraryDirectories>$(OutDir)</AdditionalLibraryDirectories>').Replace('NDEBUG;', 'NDEBUG;$(MSFB_TEST);') | Set-Content app.vcxproj -NoNewline
+    Add-Content main.cc '#pragma comment(lib, "biglibraryname1234")'
+    Set-Content other.cc "#ifndef O`n#define O 4`n#endif`nint o() { return O; }"
+    Set-Content app.h '// nothing'; Set-Content app.rc "#include `"app.h`"`r`n1 RCDATA { `"hello`" }"
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'the program runs' (& .\x64\Release\app.exe) 7
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+
+    Set-Content new.h '// nothing'; Add-Content other.cc '#include "new.h"'
+    $null = Written 'include' { & $Tool @flags }
+    Check 'a new #include: nothing left for Visual Studio' (VisualStudio 'include2') 'rc=0'
+    Add-Content new.h '// edited'
+    Check 'then the new header is edited' (VisualStudio 'include3') 'rc=0 app.exe other.obj'
+
+    (Get-Content a.cc -Raw).Replace('return A', 'return 1+A') | Set-Content a.cc
+    $null = Written 'library' { & $Tool @flags }
+    Check 'the library only the source names' (& .\x64\Release\app.exe) 8
+    Check 'nothing left for Visual Studio' (VisualStudio 'library2') 'rc=0'
+    (Get-Content a.cc -Raw).Replace('return 1+A', 'return 2+A') | Set-Content a.cc
+    $null = VisualStudio 'library3'
+    Check 'Visual Studio knows about the library too' (& .\x64\Release\app.exe) 9
+
+    Add-Content app.h '// edited'
+    $null = Written 'resource' { & $Tool @flags }
+    Check 'a header of the resources: nothing left for Visual Studio' (VisualStudio 'resource2') 'rc=0'
+
+    $env:MSFB_TEST = 'O=5'
+    $null = Written 'option' { & $Tool @flags }
+    Check 'an option from the environment' (& .\x64\Release\app.exe) 10
+    $null = Written 'option2' { & $Tool @flags }
+    Check 'and it stays' (& .\x64\Release\app.exe) 10
+    Check 'nothing left for Visual Studio' (VisualStudio 'option3') 'rc=0'
+    Remove-Item Env:MSFB_TEST
+}
+
 "== cache"
 $solution = 'small'; $config = 'Release'
 Fresh $solution 'small-cache'

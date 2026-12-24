@@ -9,7 +9,7 @@ namespace msfastbuild.Extension
 	public sealed class Options : DialogPage
 	{
 		[Category("Building"), DisplayName("Before Visual Studio builds"), DefaultValue(false),
-		Description("Run FASTBuild first whenever Visual Studio is told to build a C++ solution or project, or to start it with F5.")]
+		Description("Run FASTBuild first when Visual Studio is told to build a C++ solution or project, or to start it. Rebuild and Clean are left to Visual Studio.")]
 		public bool BeforeVisualStudio { get; set; }
 
 		[Category("Building"), DisplayName("Show the window"), DefaultValue(true),

@@ -1,6 +1,7 @@
 // Host.cs - for a program that runs msfastbuild, like the Visual Studio extension: output in UTF-8, and a way to stop a build.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -28,11 +29,22 @@ namespace msfastbuild
 			new Thread(() =>
 			{
 				Stop.WaitOne();
+				Asked = true;
 				Cancel();
 				// Ctrl+C for everything on this console. FBuild, ninja and MSBuild all stop their tools and end by themselves.
 				GenerateConsoleCtrlEvent(0, 0);
 			}) { IsBackground = true }.Start();
 		}
+
+		// A program that was only being started when Ctrl+C came has not heard it, so it is said again.
+		public static void Wait(Process P)
+		{
+			while (!P.WaitForExit(1000))
+				if (Cancelled && Asked) GenerateConsoleCtrlEvent(0, 0);
+			P.WaitForExit();
+		}
+
+		static volatile bool Asked; // By the host. Whoever presses Ctrl+C can do it again.
 
 		static void Cancel()
 		{

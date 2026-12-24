@@ -22,10 +22,12 @@ namespace msfastbuild
 			var Environments = new Dictionary<string, string>();
 			foreach (Step T in P.Steps)
 			{
-				string Block = string.Concat(T.Environment.Select(e => e + "\0")) + "\0", Env;
+				// ninja only knows what the compiler includes from what it prints, and only in English.
+				string Block = string.Concat(T.Environment.Select(e => e + "\0")) + "VSLANG=1033\0\0", Env;
 				if (!Environments.TryGetValue(Block, out Env))
 				{
-					Environments[Block] = Env = FileName + ".env" + Environments.Count;
+					// Named after what is in it, so that a change of environment is a change of command.
+					Environments[Block] = Env = FileName + ".env-" + Program.Name(Block);
 					File.WriteAllText(Env, Block, new UTF8Encoding(false));
 				}
 				var Args = new List<string>();
@@ -53,8 +55,24 @@ namespace msfastbuild
 			{
 				string Text;
 				while ((Text = P.StandardOutput.ReadLine()) != null) Line(Text);
-				P.WaitForExit();
+				Host.Wait(P);
 				return P.ExitCode;
+			}
+		}
+
+		// Whether the compiler says it in English. Otherwise nothing would be built again after a change in a header.
+		public static bool IsUnderstood(Step Compile, string Dir)
+		{
+			string Source = Path.Combine(Dir, "language.cpp"), Header = Path.Combine(Dir, "language.h");
+			File.WriteAllText(Header, "");
+			File.WriteAllText(Source, "#include \"language.h\"\n");
+			var Info = new ProcessStartInfo(Compile.Tool, "/nologo /c /showIncludes /Zs \"" + Source + "\"") { UseShellExecute = false, RedirectStandardOutput = true };
+			Info.EnvironmentVariables["VSLANG"] = "1033";
+			using (Process P = Process.Start(Info))
+			{
+				string Text = P.StandardOutput.ReadToEnd();
+				P.WaitForExit();
+				return Text.Contains("Note: including file:");
 			}
 		}
 

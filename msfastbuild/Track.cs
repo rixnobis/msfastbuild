@@ -46,7 +46,7 @@ namespace msfastbuild
 			var Lines = new StringBuilder();
 			foreach (Step S in P.Steps)
 			{
-				if (!S.Compiles) { Lines.Append("O\t" + S.Output + "\n"); continue; }
+				if (!S.Compiles) { Lines.Append("O\t" + S.Output + "\t" + S.Call + "\n"); continue; }
 				List<string> Files;
 				if (!Includes.TryGetValue(S.Output, out Files)) continue; // Resources always go to the real rc.
 				var Deps = new List<int>();
@@ -60,7 +60,7 @@ namespace msfastbuild
 					}
 					Deps.Add(Id);
 				}
-				Lines.Append("C\t" + S.Output + "\t" + S.Inputs[0] + "\t" + string.Join(" ", Deps) + "\t" + (S.Kind == StepKind.Precompile ? S.Precompiled : "") + "\n");
+				Lines.Append("C\t" + S.Output + "\t" + S.Inputs[0] + "\t" + string.Join(" ", Deps) + "\t" + (S.Kind == StepKind.Precompile ? S.Precompiled : "") + "\t" + S.Call + "\n");
 			}
 			return Save(Output, FileLines, Lines);
 		}
@@ -88,6 +88,7 @@ namespace msfastbuild
 		{
 			foreach (Step S in Built.Steps.Where(s => s.Kind == StepKind.Precompile))
 				PchObjects[S.Precompiled] = S.Output;
+			var Calls = Built.Steps.ToDictionary(s => s.Output, s => s.Call, StringComparer.OrdinalIgnoreCase);
 			var Info = new ProcessStartInfo(FBuild, "-config \"" + BffPath + "\" -showdeps all");
 			Info.UseShellExecute = false;
 			Info.RedirectStandardOutput = true;
@@ -117,12 +118,12 @@ namespace msfastbuild
 			for (int I = 0; I < Output.Count; I++)
 			{
 				int Level;
-				string Kind, Name;
+				string Kind, Name, Call;
 				SplitLine(Output[I], out Level, out Kind, out Name);
 				if (Name.Length == 0) continue;
 				if (Kind == "Exe" || Kind == "DLL" || Kind == "Library")
 				{
-					Lines.Append("O\t" + Name + "\n");
+					if (Calls.TryGetValue(Name, out Call)) Lines.Append("O\t" + Name + "\t" + Call + "\n");
 					continue;
 				}
 				if (Kind != "Object") continue;
@@ -156,7 +157,8 @@ namespace msfastbuild
 				if (Source == null || !Usable) continue;
 				string PchObject;
 				bool IsPch = PchObjects.TryGetValue(Name, out PchObject);
-				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\n");
+				if (!Calls.TryGetValue(IsPch ? PchObject : Name, out Call)) continue;
+				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\t" + Call + "\n");
 				Count++;
 			}
 			// For a look when something is rebuilt for no visible reason.

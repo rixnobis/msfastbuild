@@ -17,11 +17,11 @@ using System.Text;
 
 static class Program
 {
-	class Obj { public string Source; public string Also = ""; public int[] Deps; }
+	class Obj { public string Source; public string Also = "", Call; public int[] Deps; }
 
 	static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
 	static readonly Dictionary<string, Obj> Objects = new Dictionary<string, Obj>(NoCase);
-	static readonly HashSet<string> Outputs = new HashSet<string>(NoCase); // of the linker and the librarian
+	static readonly Dictionary<string, string> Outputs = new Dictionary<string, string>(NoCase); // of the linker and the librarian, with the call
 	static readonly List<string> Files = new List<string>();
 	static readonly Dictionary<string, DateTime> Times = new Dictionary<string, DateTime>(NoCase);
 
@@ -40,6 +40,7 @@ static class Program
 		string Calls = Environment.GetEnvironmentVariable("MSFB_CALLS");
 		if (!string.IsNullOrEmpty(Calls))
 			return WriteDown(Calls, Self, Real, Args);
+		ThisCall = CallOf(Self, Real, Args);
 		switch (Path.GetFileNameWithoutExtension(Self).ToLowerInvariant())
 		{
 			case "cl": case "clang-cl": return Compile(Self, Real, Raw, Args);
@@ -65,9 +66,44 @@ static class Program
 			string Value = Environment.GetEnvironmentVariable(Name);
 			if (!string.IsNullOrEmpty(Value)) Lines.Add("env\t" + Name + "=" + Value);
 		}
+		Lines.Add("call\t" + CallOf(Self, Real, Args));
 		Lines.AddRange(Args.Select(a => "arg\t" + a));
 		File.WriteAllLines(Path.Combine(Dir, DateTime.UtcNow.Ticks + "-" + Process.GetCurrentProcess().Id + ".rec"), Lines);
 		return 0;
+	}
+
+	static string ThisCall;
+
+	// Stands for everything but the source files that decides what comes out. A file FASTBuild made is only good if MSBuild
+	// would make it with the same call now.
+	static string CallOf(string Self, string Real, List<string> Args)
+	{
+		string Tool = Path.GetFileNameWithoutExtension(Self).ToLowerInvariant();
+		bool Compiler = Tool == "cl" || Tool == "clang-cl";
+		var Parts = new List<string> { Real };
+		Parts.AddRange(Compiler ? Args.Take(FirstSource(Args)) : Args);
+		foreach (string Name in Compiler ? new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIBPATH", "CL", "_CL_" } : new[] { "LIB", "LINK", "_LINK_" })
+			Parts.Add(Name + "=" + Environment.GetEnvironmentVariable(Name));
+		using (var Hash = System.Security.Cryptography.SHA256.Create())
+			return BitConverter.ToString(Hash.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", Parts))), 0, 12).Replace("-", "");
+	}
+
+	// MSBuild puts the sources last.
+	static int FirstSource(List<string> Args)
+	{
+		int First = Args.Count;
+		while (First > 0 && Args[First - 1].Length > 0 && Args[First - 1][0] != '/' && Args[First - 1][0] != '-' && Path.HasExtension(Args[First - 1]))
+			First--;
+		return First;
+	}
+
+	// What msfastbuild wrote down is out of date, so it has to ask again the next time.
+	static string OtherCall()
+	{
+		string Manifest = Environment.GetEnvironmentVariable("MSFB_MANIFEST"), End = ".track.txt";
+		try { File.Delete(Manifest.Substring(0, Manifest.Length - End.Length) + ".calls\\inputs.txt"); }
+		catch (Exception E) when (E is IOException || E is UnauthorizedAccessException) { }
+		return "FASTBuild made it with other options";
 	}
 
 	// Where tracker.exe, which starts the tools for MSBuild, was told to put its files.
@@ -80,8 +116,8 @@ static class Program
 		{
 			string[] P = Line.Split('\t');
 			if (P[0] == "F") Files.Add(P[1]);
-			else if (P[0] == "O") Outputs.Add(P[1]);
-			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], Also = P[4], Deps = P[3].Length == 0 ? new int[0] : P[3].Split(' ').Select(int.Parse).ToArray() };
+			else if (P[0] == "O") Outputs[P[1]] = P[2];
+			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], Also = P[4], Call = P[5], Deps = P[3].Length == 0 ? new int[0] : P[3].Split(' ').Select(int.Parse).ToArray() };
 		}
 	}
 
@@ -110,10 +146,7 @@ static class Program
 
 	static int Compile(string Self, string Real, string Raw, List<string> Args)
 	{
-		// MSBuild puts the sources last.
-		int First = Args.Count;
-		while (First > 0 && Args[First - 1].Length > 0 && Args[First - 1][0] != '/' && Args[First - 1][0] != '-' && Path.HasExtension(Args[First - 1]))
-			First--;
+		int First = FirstSource(Args);
 		string Fo = Args.Take(First).LastOrDefault(a => IsOption(a, "Fo")) ?? "/Fo.\\";
 		Fo = Fo.Substring(3).TrimStart(':').Trim('"');
 
@@ -126,6 +159,7 @@ static class Program
 			Obj O;
 			string Why = !Objects.TryGetValue(Output, out O) ? "not made by FASTBuild"
 				: !NoCase.Equals(O.Source, Source) ? "FASTBuild made it from " + O.Source
+				: O.Call != ThisCall ? OtherCall()
 				: Stale(Output, O.Deps.Select(d => Files[d]).Concat(new[] { Source }));
 			if (Why == null)
 				Done.Add(new KeyValuePair<string, string>(Source, Output));
@@ -174,7 +208,10 @@ static class Program
 		byte[] Before = File.ReadAllBytes(Output);
 		DateTime Time = File.GetLastWriteTimeUtc(Output);
 		int Result = Run(Real, Raw);
-		if (Result == 0 && File.Exists(Output) && File.ReadAllBytes(Output).SequenceEqual(Before))
+		// Unless something it reads is newer, for then Visual Studio would find it out of date.
+		bool Newer = Directory.Exists(TrackingDir) && Directory.GetFiles(TrackingDir, "*." + Child + "*.read.*.tlog").SelectMany(File.ReadLines)
+			.Where(l => l.Length > 0 && l[0] != '^').Any(l => File.Exists(l) && File.GetLastWriteTimeUtc(l) > Time);
+		if (Result == 0 && !Newer && File.Exists(Output) && File.ReadAllBytes(Output).SequenceEqual(Before))
 			File.SetLastWriteTimeUtc(Output, Time);
 		return Result;
 	}
@@ -194,11 +231,23 @@ static class Program
 			string Name = Arg;
 			if (IsOption(Arg, "DEF:")) Name = Arg.Substring(5).Trim('"');
 			else if (IsOption(Arg, "MANIFESTINPUT:")) Name = Arg.Substring(15).Trim('"');
+			else if (IsOption(Arg, "WHOLEARCHIVE:")) Name = Arg.Substring(14).Trim('"');
+			else if (IsOption(Arg, "DEFAULTLIB:")) Name = Arg.Substring(12).Trim('"');
+			else if (IsOption(Arg, "ORDER:@")) Name = Arg.Substring(8).Trim('"');
 			else if (Arg.Length == 0 || Arg[0] == '/' || Arg[0] == '-') continue;
 			string Found = new[] { Name }.Concat(LibDirs.Select(d => Path.Combine(d, Name))).FirstOrDefault(File.Exists);
-			Inputs.Add(Path.GetFullPath(Found ?? Name));
+			if (Found != null || Name == Arg) Inputs.Add(Path.GetFullPath(Found ?? Name));
 		}
-		string Why = !Outputs.Contains(Output) ? "not made by FASTBuild" : Stale(Output, Inputs);
+		// Sources can name libraries too: #pragma comment(lib, "x.lib").
+		var OwnDirs = Args.Where(a => IsOption(a, "LIBPATH:")).Select(a => a.Substring(9).Trim('"')).Concat(new[] { "" }).ToList();
+		foreach (string Name in Inputs.Where(File.Exists).ToList().SelectMany(Directives.Libraries).Distinct(NoCase))
+		{
+			string Found = OwnDirs.Select(d => Path.Combine(d, Name)).FirstOrDefault(File.Exists);
+			if (Found != null) Inputs.Add(Path.GetFullPath(Found));
+		}
+		Inputs = Inputs.Distinct(NoCase).ToList();
+		string Call;
+		string Why = !Outputs.TryGetValue(Output, out Call) ? "not made by FASTBuild" : Call != ThisCall ? OtherCall() : Stale(Output, Inputs);
 		if (Why != null)
 		{
 			Explain(Output, Why);
@@ -229,7 +278,7 @@ static class Program
 
 	// Started by the tracker, the linker leaves no trace of its lnk{...}.tmp (mt.exe writes it); started from here it does, and
 	// Visual Studio then finds an output missing on every build.
-	static void ForgetTemporaries(int Child)
+	static void ForgetTemporaries()
 	{
 		string Temp = Path.GetTempPath();
 		if (Directory.Exists(TrackingDir))
@@ -251,13 +300,16 @@ static class Program
 		return Arg.Length > Name.Length && (Arg[0] == '/' || Arg[0] == '-') && string.Compare(Arg, 1, Name, 0, Name.Length, Name == "Fo" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase) == 0;
 	}
 
+	static int Child; // The last tool that ran.
+
 	static int Run(string Exe, string Arguments)
 	{
 		using (Process P = Process.Start(new ProcessStartInfo(Exe, Arguments) { UseShellExecute = false }))
 		{
 			P.WaitForExit();
 			StopTracking(); // The child reports for itself.
-			ForgetTemporaries(P.Id);
+			Child = P.Id;
+			ForgetTemporaries();
 			return P.ExitCode;
 		}
 	}
