@@ -292,13 +292,13 @@ static class Program
 		if (TrackingDir.Length == 0) return; // The project wants no tracking.
 		Directory.CreateDirectory(TrackingDir);
 		string Tool = Path.Combine(TrackingDir, Path.GetFileNameWithoutExtension(Self));
-		string Extra = Tool + ".fb" + Process.GetCurrentProcess().Id;
+		string Extra = Tool + ".fb" + Guid.NewGuid().ToString("N"); // The number of a process soon comes again.
 		foreach (var Kind in new[] { new[] { ".read.1.tlog", Reads }, new[] { ".write.1.tlog", Writes } })
 		{
 			// MSBuild calls clang-cl once for each file, several at a time.
 			FileStream File_;
 			try { File_ = new FileStream(Tool + Kind[0], FileMode.CreateNew); }
-			catch (IOException) { File_ = new FileStream(Extra + Kind[0], FileMode.Create); }
+			catch (IOException) { File_ = new FileStream(Extra + Kind[0], FileMode.CreateNew); }
 			using (var Log = new StreamWriter(File_, Encoding.Unicode)) Log.Write(Kind[1]);
 		}
 	}
