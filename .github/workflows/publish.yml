@@ -1,0 +1,41 @@
+name: Publish the extension
+
+# Puts the extension of a release on the Visual Studio marketplace. Started by hand, once the release has been tried.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release, for instance v0.1.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-2025-vs2026
+    environment: marketplace
+    permissions:
+      contents: read
+      # The marketplace trusts this repository and workflow, so there is no token to keep.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Get the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download $env:TAG --pattern msfastbuild.vsix
+          if ($LASTEXITCODE) { exit 1 }
+          $version = ([xml](Get-Content extension\source.extension.vsixmanifest)).PackageManifest.Metadata.Identity.Version
+          if ("v$version" -ne $env:TAG) { throw "The extension says $version" }
+      - name: Publish
+        shell: pwsh
+        run: |
+          nuget install Microsoft.VSSDK.BuildTools -Version 18.13.1091 -OutputDirectory tools -DependencyVersion Ignore
+          & "tools\Microsoft.VSSDK.BuildTools.18.13.1091\tools\vssdk\bin\VsixPublisher.exe" publish -payload msfastbuild.vsix -publishManifest extension\publish.json -oidc
+          exit $LASTEXITCODE
