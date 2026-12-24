@@ -226,7 +226,8 @@ namespace msfastbuild
 				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\n");
 				Count++;
 			}
-			File.WriteAllText(BffPath + ".deps.txt" /* for a look when something is rebuilt for no visible reason */, string.Join("\n", Output));
+			// For a look when something is rebuilt for no visible reason.
+			File.WriteAllText(BffPath + ".deps.txt", string.Join("\n", Output));
 			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
 			return Count;
 		}
