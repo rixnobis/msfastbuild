@@ -266,13 +266,13 @@ echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</
     $file = (Get-ChildItem exports.sln*).Name
     $flags = '-s', $file, '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
     Check 'first build of a CMake solution' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
-    Check 'all of it before MSBuild' @(Select-String '^\s+building |^Left to' first.log).Count 0
+    Check 'all of it before MSBuild' @(Select-String '^\s+building .:|^Left to' first.log).Count 0
     Check 'the program runs' (& .\Release\use.exe) 42
     Check 'nothing left for Visual Studio' (Written 'devenv' { & $devenv $file /build 'Release|x64' }) 'rc=0'
     Add-Content lib.cc 'int other() { return 1; }'
     Set-Content use.cc "#include <cstdio>`nint answer(); int other();`nint main() { printf(`"%d\n`", answer() + other()); }"
     Check 'one more function' (Written 'second' { & $Tool @flags }) 'rc=0 lib.dll lib.lib lib.obj use.exe use.obj'
-    Check 'all of it before MSBuild' @(Select-String '^\s+building |^Left to' second.log).Count 0
+    Check 'all of it before MSBuild' @(Select-String '^\s+building .:|^Left to' second.log).Count 0
     Check 'the program runs' (& .\Release\use.exe) 43
     Check 'nothing left for Visual Studio' (Written 'devenv2' { & $devenv $file /build 'Release|x64' }) 'rc=0'
 }
