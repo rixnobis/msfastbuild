@@ -17,14 +17,11 @@ namespace msfastbuild
 		static extern int QueryDosDevice(string Device, StringBuilder Target, int Size);
 
 		// The mapping stays after the build: the debugger looks for the sources under the drive letter.
-		public static bool Mount(string Letter, string FileInCheckout)
+		public static void Mount(string Letter, string FileInCheckout)
 		{
 			Letter = Letter.TrimEnd(':', '\\');
 			if (Letter.Length != 1 || !char.IsLetter(Letter[0]))
-			{
-				Console.WriteLine("-d wants one drive letter.");
-				return false;
-			}
+				throw new ArgumentException("-d wants one drive letter.");
 			Drive = Letter.ToUpperInvariant() + ":";
 			Root = FindRoot(Path.GetDirectoryName(Path.GetFullPath(FileInCheckout)));
 
@@ -32,18 +29,16 @@ namespace msfastbuild
 			if (QueryDosDevice(Drive, Target, Target.Capacity) != 0)
 			{
 				if (string.Equals(Target.ToString(), @"\??\" + Root, StringComparison.OrdinalIgnoreCase))
-					return true;
-				Console.WriteLine("Drive " + Drive + " is taken by " + Target + ", not by " + Root + ". `subst " + Drive + " /d` frees it if it is an old mapping.");
-				return false;
+					return;
+				throw new InvalidOperationException("Drive " + Drive + " is taken by " + Target + ", not by " + Root + ". `subst " + Drive + " /d` frees it if it is an old mapping.");
 			}
 			using (Process P = Process.Start(new ProcessStartInfo("subst.exe", Drive + " \"" + Root + "\"") { UseShellExecute = false }))
 			{
 				P.WaitForExit();
 				if (P.ExitCode == 0)
-					return true;
+					return;
 			}
-			Console.WriteLine("Could not map " + Drive + " to " + Root + ".");
-			return false;
+			throw new InvalidOperationException("Could not map " + Drive + " to " + Root + ".");
 		}
 
 		static string FindRoot(string Dir)

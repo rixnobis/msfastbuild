@@ -1,5 +1,4 @@
-// Track.cs - after a FASTBuild, lets MSBuild write its own tracking files without compiling.
-// The stand-in for the tools is fbtrack; this file writes its manifest and starts MSBuild.
+// Track.cs - writes down for fbtrack what FASTBuild or ninja made, and from what. MSBuild writes its own tracking files then.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -11,18 +10,14 @@ namespace msfastbuild
 {
 	public static class Track
 	{
-		// Real tools by executable name, and the tracking directory of each output, filled during generation.
-		public static readonly Dictionary<string, string> Tools = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-		public static readonly Dictionary<string, string> TLogDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
 		// FASTBuild's node for a precompiled header is the .pch; MSBuild knows it by the object made with it.
-		public static readonly Dictionary<string, string> PchObjects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		static readonly Dictionary<string, string> PchObjects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
 		// The .pdb files the projects ask for with /Zi, and a compiler to make them. Built with /Z7 (-z), nothing writes them, and
 		// MSBuild misses them as outputs; it also deletes a .pch whose .pdb is gone.
 		public static readonly Dictionary<string, string> Pdbs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-		static void MakePdbs()
+		public static void MakePdbs()
 		{
 			string Dir = Path.Combine(Path.GetTempPath(), "msfastbuild" + Process.GetCurrentProcess().Id);
 			Directory.CreateDirectory(Dir);
@@ -43,89 +38,15 @@ namespace msfastbuild
 			Directory.Delete(Dir, true);
 		}
 
-		// Project directory and tracking directory, for every project, also those FASTBuild leaves to MSBuild.
-		public static readonly HashSet<string> Projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-		public static bool Run(string FBuild, string BffPath, string MSBuild, string Target, string Config, string Platform)
-		{
-			if (Host.Cancelled)
-				return false;
-			string Manifest = BffPath + ".track.txt";
-			int Count = WriteManifest(FBuild, BffPath, Manifest);
-			if (Count < 0)
-				return false;
-			Console.WriteLine("Tracking " + Count + " objects through MSBuild");
-			return RunMSBuild(Manifest, null, null, MSBuild, Target, Config, Platform);
-		}
-
-		// The MSBuild target of the one project to build, empty for the whole solution.
-		public static string OnlyProject = "";
-
-		// With a manifest, fbtrack stands in for the tools and passes on what FASTBuild made. With a directory for calls it only
-		// writes down how the tools are called. With neither, this is a plain build.
-		public static bool RunMSBuild(string Manifest, string Calls, string Targets, string MSBuild, string Target, string Config, string Platform)
-		{
-			if (Host.Cancelled)
-				return false;
-			string Arguments = "\"" + Target + "\"" + (Calls == null ? OnlyProject : "") + " /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
-			if (Manifest != null)
-				MakePdbs();
-			if (Manifest != null || Calls != null)
-			{
-				string ToolDir = CopyStub();
-				if (ToolDir == null)
-					return false;
-				Arguments += string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + ToolDir + "\""))
-					+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
-			}
-			if (Calls != null)
-				Arguments += Record.Properties + " \"/p:ForceImportAfterCppTargets=" + Targets + "\"";
-			var Info = new ProcessStartInfo(MSBuild, Arguments);
-			Info.UseShellExecute = false;
-			if (Manifest != null)
-				Info.EnvironmentVariables["MSFB_MANIFEST"] = Manifest;
-			if (Calls != null)
-				Info.EnvironmentVariables["MSFB_CALLS"] = Calls;
-			using (Process P = Process.Start(Info))
-			{
-				P.WaitForExit();
-				return P.ExitCode == 0;
-			}
-		}
-
-		static string CopyStub()
-		{
-			string Here = AppDomain.CurrentDomain.BaseDirectory;
-			string Stub = Path.Combine(Here, "fbtrack.exe");
-			if (!File.Exists(Stub))
-			{
-				Console.WriteLine("fbtrack.exe is missing beside msfastbuild.exe.");
-				return null;
-			}
-			// Not beside this program, which may be where nobody can write. A running copy can't be replaced, so each version has its own.
-			string ToolDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "msfastbuild", "fbtrack-" + File.GetLastWriteTimeUtc(Stub).Ticks);
-			Directory.CreateDirectory(ToolDir);
-			foreach (string Tool in Tools.Keys.Concat(new[] { "cl.exe", "link.exe", "lib.exe", "rc.exe", "clang-cl.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe" }).Distinct(StringComparer.OrdinalIgnoreCase))
-				if (!File.Exists(Path.Combine(ToolDir, Tool)))
-					File.Copy(Stub, Path.Combine(ToolDir, Tool));
-			return ToolDir;
-		}
-
-		// With -x the projects are not read here, and fbtrack finds the directory by itself.
-		static bool FindDir(string Output, out string Dir)
-		{
-			return TLogDirs.TryGetValue(Output, out Dir) || (Dir = "") == "" && msfastbuild.CommandLineOptions.Exact;
-		}
-
 		// The manifest for a build that didn't go through FASTBuild.
-		public static void WriteManifest(Plan P, Dictionary<string, List<string>> Includes, string Manifest)
+		public static string WriteManifest(Plan P, Dictionary<string, List<string>> Includes, string Output)
 		{
 			var Ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 			var FileLines = new StringBuilder();
 			var Lines = new StringBuilder();
 			foreach (Step S in P.Steps)
 			{
-				if (!S.Compiles) { Lines.Append("O\t" + S.Output + "\t\n"); continue; }
+				if (!S.Compiles) { Lines.Append("O\t" + S.Output + "\n"); continue; }
 				List<string> Files;
 				if (!Includes.TryGetValue(S.Output, out Files)) continue; // Resources always go to the real rc.
 				var Deps = new List<int>();
@@ -139,9 +60,15 @@ namespace msfastbuild
 					}
 					Deps.Add(Id);
 				}
-				Lines.Append("C\t" + S.Output + "\t" + S.Inputs[0] + "\t\t" + string.Join(" ", Deps) + "\t" + (S.Kind == StepKind.Precompile ? S.Precompiled : "") + "\n");
+				Lines.Append("C\t" + S.Output + "\t" + S.Inputs[0] + "\t" + string.Join(" ", Deps) + "\t" + (S.Kind == StepKind.Precompile ? S.Precompiled : "") + "\n");
 			}
-			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
+			return Save(Output, FileLines, Lines);
+		}
+
+		static string Save(string Output, StringBuilder Files, StringBuilder Lines)
+		{
+			File.WriteAllText(Output + ".track.txt", Files.ToString() + Lines);
+			return Output + ".track.txt";
 		}
 
 		static void SplitLine(string Line, out int Indent, out string Kind, out string Name)
@@ -157,8 +84,10 @@ namespace msfastbuild
 		//   Object <path>
 		//     Static            compiler, source
 		//     Dynamic           every file the compiler reported as included
-		static int WriteManifest(string FBuild, string BffPath, string Manifest)
+		public static string WriteManifest(Plan Built, string FBuild, string BffPath)
 		{
+			foreach (Step S in Built.Steps.Where(s => s.Kind == StepKind.Precompile))
+				PchObjects[S.Precompiled] = S.Output;
 			var Info = new ProcessStartInfo(FBuild, "-config \"" + BffPath + "\" -showdeps all");
 			Info.UseShellExecute = false;
 			Info.RedirectStandardOutput = true;
@@ -168,10 +97,6 @@ namespace msfastbuild
 			var Ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 			var FileLines = new StringBuilder();
 			var Lines = new StringBuilder();
-			foreach (string Project in Projects)
-				Lines.Append("P\t" + Project + "\n");
-			foreach (var T in Tools)
-				Lines.Append("T\t" + T.Key + "\t" + T.Value + "\n");
 
 			int Count = 0;
 			var Output = new List<string>();
@@ -184,7 +109,7 @@ namespace msfastbuild
 				if (P.ExitCode != 0)
 				{
 					Console.WriteLine("FBuild -showdeps failed with " + P.ExitCode + ".");
-					return -1;
+					return null;
 				}
 			}
 
@@ -192,16 +117,15 @@ namespace msfastbuild
 			for (int I = 0; I < Output.Count; I++)
 			{
 				int Level;
-				string Kind, Name, Dir;
+				string Kind, Name;
 				SplitLine(Output[I], out Level, out Kind, out Name);
 				if (Name.Length == 0) continue;
 				if (Kind == "Exe" || Kind == "DLL" || Kind == "Library")
 				{
-					if (FindDir(Name, out Dir))
-						Lines.Append("O\t" + Name + "\t" + Dir + "\n");
+					Lines.Append("O\t" + Name + "\n");
 					continue;
 				}
-				if (Kind != "Object" || !FindDir(Name, out Dir)) continue;
+				if (Kind != "Object") continue;
 
 				string Source = null, Section = "";
 				bool Usable = true;
@@ -232,13 +156,13 @@ namespace msfastbuild
 				if (Source == null || !Usable) continue;
 				string PchObject;
 				bool IsPch = PchObjects.TryGetValue(Name, out PchObject);
-				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\n");
+				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\n");
 				Count++;
 			}
 			// For a look when something is rebuilt for no visible reason.
 			File.WriteAllText(BffPath + ".deps.txt", string.Join("\n", Output));
-			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
-			return Count;
+			Console.WriteLine("Tracking " + Count + " objects through MSBuild");
+			return Save(BffPath, FileLines, Lines);
 		}
 	}
 }

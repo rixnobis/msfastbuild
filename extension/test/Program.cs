@@ -87,7 +87,7 @@ static class Program
 	{
 		var R = new BuildRequest { Solution = @"C:\a b\My App.sln", Configuration = "Release MT", Platform = "x64", FBuild = @"C:\f\FBuild.exe", FBuildArguments = "-dist", VisualStudio = @"C:\VS 18\" };
 		Check("where the .bff goes", R.BuildFile, @"C:\a b\.vs\msfastbuild\My_App-Release_MT-x64.bff");
-		Check("arguments", R.Arguments("E"), @"-s ""C:\a b\My App.sln"" -c ""Release MT"" -f x64 -x -o ""C:\a b\.vs\msfastbuild\My_App-Release_MT-x64.bff"" -b C:\f\FBuild.exe --host E -v ""C:\VS 18"" ""-a-monitor -noprogress -dist""");
+		Check("arguments", R.Arguments("E"), @"-s ""C:\a b\My App.sln"" -c ""Release MT"" -f x64 -o ""C:\a b\.vs\msfastbuild\My_App-Release_MT-x64.bff"" -b C:\f\FBuild.exe --host E -v ""C:\VS 18"" ""-a-monitor -noprogress -dist""");
 	}
 
 	static int Picture(string Log, string Png)

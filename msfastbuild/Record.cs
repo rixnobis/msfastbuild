@@ -1,4 +1,4 @@
-// Record.cs - asks MSBuild for its command lines and makes a Plan of them (-x).
+// Record.cs - asks MSBuild for its command lines and makes a Plan of them.
 //
 // MSBuild runs over the solution once with fbtrack.exe in place of the tools. fbtrack writes down how it was called and does
 // nothing else, so custom build steps, generated headers, property sheets and item types msfastbuild has never heard of are
@@ -49,9 +49,9 @@ namespace msfastbuild
 		}
 
 		// Called when the calls are complete.
-		public static void SaveInputs(string Dir, string Settings, string Solution)
+		public static void SaveInputs(string Dir, string Settings, MSBuild M)
 		{
-			var Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Solution };
+			var Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { M.Target };
 			foreach (string List in Directory.GetFiles(Dir, "*.in"))
 			{
 				string Project = null;
@@ -61,7 +61,7 @@ namespace msfastbuild
 					if (P[0] == "P")
 					{
 						Project = P[1];
-						Names.UnionWith(msfastbuild.ImportsOf(P[1], P[2], P[3]));
+						Names.UnionWith(M.ImportsOf(P[1], P[2], P[3]));
 						// These are imported as soon as somebody makes one.
 						for (string Up = Path.GetDirectoryName(P[1]); Up != null; Up = Path.GetDirectoryName(Up))
 							foreach (string Kind in new[] { "Directory.Build.props", "Directory.Build.targets" }) Names.Add(Path.Combine(Up, Kind));

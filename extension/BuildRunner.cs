@@ -32,7 +32,7 @@ namespace msfastbuild.Extension
 
 		public string Arguments(string EventName)
 		{
-			var A = new List<string> { "-s", Solution, "-c", Configuration, "-f", Platform, "-x", "-o", BuildFile, "-b", FBuild, "--host", EventName };
+			var A = new List<string> { "-s", Solution, "-c", Configuration, "-f", Platform, "-o", BuildFile, "-b", FBuild, "--host", EventName };
 			if (Project.Length > 0) { A.Add("-p"); A.Add(Project); }
 			if (VisualStudio.Length > 0) { A.Add("-v"); A.Add(VisualStudio.TrimEnd('\\')); }
 			if (Z7) A.Add("-z");

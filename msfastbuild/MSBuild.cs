@@ -1,0 +1,87 @@
+// MSBuild.cs - runs MSBuild over the solution, with its own tools or with fbtrack.exe in place of them.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+
+using Microsoft.Build.Evaluation;
+
+namespace msfastbuild
+{
+	public class MSBuild
+	{
+		public readonly string Exe, Target, Config, Platform;
+		public string OnlyProject = null; // The MSBuild target of one project of the solution.
+
+		public MSBuild(string Exe, string Target, string Config, string Platform)
+		{
+			this.Exe = Exe;
+			this.Target = Target;
+			this.Config = Config;
+			this.Platform = Platform;
+		}
+
+		// Asks how the tools would be called. Nothing is compiled.
+		public bool Record(string Calls, string Targets)
+		{
+			return Run(" /m " + Tools() + msfastbuild.Record.Properties + " \"/p:ForceImportAfterCppTargets=" + Targets + "\"", "MSFB_CALLS", Calls);
+		}
+
+		// The last pass. With a manifest, fbtrack passes on what is built already and runs the real tools for the rest.
+		public bool Build(string Manifest = null)
+		{
+			string Only = OnlyProject == null ? "" : " \"/t:" + OnlyProject + "\"";
+			if (Manifest == null)
+				return Run(Only + " /m", null, null);
+			Track.MakePdbs();
+			return Run(Only + " /m" + Tools(), "MSFB_MANIFEST", Manifest);
+		}
+
+		bool Run(string Arguments, string Name, string Value)
+		{
+			if (Host.Cancelled)
+				return false;
+			var Info = new ProcessStartInfo(Exe, "\"" + Target + "\"" + Arguments + " /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"");
+			Info.UseShellExecute = false;
+			if (Name != null)
+				Info.EnvironmentVariables[Name] = Value;
+			using (Process P = Process.Start(Info))
+			{
+				P.WaitForExit();
+				return P.ExitCode == 0;
+			}
+		}
+
+		static readonly string[] Names = { "cl.exe", "link.exe", "lib.exe", "rc.exe", "clang-cl.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe" };
+
+		// Copies of fbtrack.exe under the names of the tools, and the properties that point MSBuild there.
+		static string Tools()
+		{
+			string Stub = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fbtrack.exe");
+			// Not beside this program, which may be where nobody can write. A running copy can't be replaced, so each version has its own.
+			string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "msfastbuild", "fbtrack-" + File.GetLastWriteTimeUtc(Stub).Ticks);
+			Directory.CreateDirectory(Dir);
+			foreach (string Name in Names.Select(n => Path.Combine(Dir, n)).Where(n => !File.Exists(n)))
+				File.Copy(Stub, Name);
+			return string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + Dir + "\""))
+				+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
+		}
+
+		// Every file a project is made of.
+		public IEnumerable<string> ImportsOf(string Project, string Config, string Platform)
+		{
+			var Globals = new Dictionary<string, string> { { "Configuration", Config }, { "Platform", Platform } };
+			if (!string.Equals(Project, Target, StringComparison.OrdinalIgnoreCase))
+			{
+				Globals["SolutionDir"] = Path.GetDirectoryName(Target) + "\\";
+				Globals["SolutionPath"] = Target;
+			}
+			using (var Collection = new ProjectCollection(Globals))
+			{
+				Project P = Collection.LoadProject(Project);
+				return P.Imports.Select(i => i.ImportedProject.FullPath).Concat(new[] { Project }).ToList();
+			}
+		}
+	}
+}

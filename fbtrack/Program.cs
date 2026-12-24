@@ -17,13 +17,11 @@ using System.Text;
 
 static class Program
 {
-	class Obj { public string Source; public string Also = ""; public string TLogDir; public int[] Deps; }
+	class Obj { public string Source; public string Also = ""; public int[] Deps; }
 
 	static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
-	static readonly Dictionary<string, string> Tools = new Dictionary<string, string>(NoCase);
 	static readonly Dictionary<string, Obj> Objects = new Dictionary<string, Obj>(NoCase);
-	static readonly Dictionary<string, string> Outputs = new Dictionary<string, string>(NoCase); // to tracking directory
-	static readonly List<KeyValuePair<string, string>> Projects = new List<KeyValuePair<string, string>>(); // directory, tracking directory
+	static readonly HashSet<string> Outputs = new HashSet<string>(NoCase); // of the linker and the librarian
 	static readonly List<string> Files = new List<string>();
 	static readonly Dictionary<string, DateTime> Times = new Dictionary<string, DateTime>(NoCase);
 
@@ -33,9 +31,9 @@ static class Program
 		string Raw = SkipProgramName(Environment.CommandLine);
 		LoadManifest(Environment.GetEnvironmentVariable("MSFB_MANIFEST"));
 		string Real = OnPath(Self);
-		if (Real == null && !Tools.TryGetValue(Self, out Real))
+		if (Real == null)
 		{
-			Console.Error.WriteLine("fbtrack : error FBT1: no real " + Self + " in MSFB_MANIFEST");
+			Console.Error.WriteLine("fbtrack : error FBT1: no real " + Self + " on the PATH");
 			return 1;
 		}
 		List<string> Args = Expand(Raw);
@@ -82,10 +80,8 @@ static class Program
 		{
 			string[] P = Line.Split('\t');
 			if (P[0] == "F") Files.Add(P[1]);
-			else if (P[0] == "P") Projects.Add(new KeyValuePair<string, string>(P[1], P[2]));
-			else if (P[0] == "T") Tools[P[1]] = P[2];
-			else if (P[0] == "O") Outputs[P[1]] = P[2];
-			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], TLogDir = P[3], Also = P.Length > 5 ? P[5] : "", Deps = P[4].Length == 0 ? new int[0] : P[4].Split(' ').Select(int.Parse).ToArray() };
+			else if (P[0] == "O") Outputs.Add(P[1]);
+			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], Also = P[4], Deps = P[3].Length == 0 ? new int[0] : P[3].Split(' ').Select(int.Parse).ToArray() };
 		}
 	}
 
@@ -153,20 +149,17 @@ static class Program
 
 		// One entry per source.
 		StopTracking();
-		foreach (var Group in Done.GroupBy(d => Objects[d.Value].TLogDir, NoCase))
+		StringBuilder Reads = new StringBuilder(), Writes = new StringBuilder();
+		foreach (var D in Done)
 		{
-			StringBuilder Reads = new StringBuilder(), Writes = new StringBuilder();
-			foreach (var D in Group)
-			{
-				string Root = "^" + D.Key.ToUpperInvariant() + "\r\n";
-				Reads.Append(Root);
-				foreach (int Dep in Objects[D.Value].Deps)
-					Reads.Append(Files[Dep].ToUpperInvariant()).Append("\r\n");
-				Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
-				if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
-			}
-			WriteTracking(Group.Key, Self, Reads.ToString(), Writes.ToString());
+			string Root = "^" + D.Key.ToUpperInvariant() + "\r\n";
+			Reads.Append(Root);
+			foreach (int Dep in Objects[D.Value].Deps)
+				Reads.Append(Files[Dep].ToUpperInvariant()).Append("\r\n");
+			Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
+			if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
 		}
+		WriteTracking(Self, Reads.ToString(), Writes.ToString());
 		return Result;
 	}
 
@@ -205,7 +198,7 @@ static class Program
 			string Found = new[] { Name }.Concat(LibDirs.Select(d => Path.Combine(d, Name))).FirstOrDefault(File.Exists);
 			Inputs.Add(Path.GetFullPath(Found ?? Name));
 		}
-		string Why = !Outputs.ContainsKey(Output) ? "not made by FASTBuild" : Stale(Output, Inputs);
+		string Why = !Outputs.Contains(Output) ? "not made by FASTBuild" : Stale(Output, Inputs);
 		if (Why != null)
 		{
 			Explain(Output, Why);
@@ -219,28 +212,28 @@ static class Program
 		foreach (string Option in new[] { "PDB:", "IMPLIB:" })
 			Written.AddRange(Args.Where(a => IsOption(a, Option)).Select(a => Path.GetFullPath(a.Substring(1 + Option.Length).Trim('"'))).Where(File.Exists));
 		Func<IEnumerable<string>, string> Entry = l => Root + "\r\n" + string.Concat(l.Select(f => f.ToUpperInvariant() + "\r\n"));
-		WriteTracking(Outputs[Output], Self, Entry(Inputs), Entry(Written));
+		WriteTracking(Self, Entry(Inputs), Entry(Written));
 		return 0;
 	}
 
 	// The name the real tool's file has, or one more file beside it, which the MSBuild task merges.
-	static void WriteTracking(string Dir, string Self, string Reads, string Writes)
+	static void WriteTracking(string Self, string Reads, string Writes)
 	{
-		if (Dir.Length == 0) Dir = TrackingDir;
-		Directory.CreateDirectory(Dir);
-		string Tool = Path.Combine(Dir, Path.GetFileNameWithoutExtension(Self));
+		if (TrackingDir.Length == 0) return; // The project wants no tracking.
+		Directory.CreateDirectory(TrackingDir);
+		string Tool = Path.Combine(TrackingDir, Path.GetFileNameWithoutExtension(Self));
 		string Extra = Tool + ".fb" + Process.GetCurrentProcess().Id;
 		foreach (var Kind in new[] { new[] { ".read.1.tlog", Reads }, new[] { ".write.1.tlog", Writes } })
 			File.WriteAllText((File.Exists(Tool + Kind[0]) ? Extra : Tool) + Kind[0], Kind[1], Encoding.Unicode);
 	}
 
 	// Started by the tracker, the linker leaves no trace of its lnk{...}.tmp (mt.exe writes it); started from here it does, and
-	// Visual Studio then finds an output missing on every build. The tools run in the project's directory.
+	// Visual Studio then finds an output missing on every build.
 	static void ForgetTemporaries(int Child)
 	{
 		string Temp = Path.GetTempPath();
-		foreach (string Dir in Projects.Where(p => NoCase.Equals(p.Key, Environment.CurrentDirectory)).Select(p => p.Value).Distinct(NoCase).Where(Directory.Exists))
-			foreach (string Log in Directory.GetFiles(Dir, "*." + Child + "*.tlog"))
+		if (Directory.Exists(TrackingDir))
+			foreach (string Log in Directory.GetFiles(TrackingDir, "*." + Child + "*.tlog"))
 			{
 				string[] Lines = File.ReadAllLines(Log);
 				string[] Kept = Lines.Where(l =>

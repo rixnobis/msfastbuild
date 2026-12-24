@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace msfastbuild
 {
@@ -116,8 +117,46 @@ namespace msfastbuild
 			using (var Hash = System.Security.Cryptography.SHA256.Create())
 				Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + BitConverter.ToString(Hash.ComputeHash(Encoding.UTF8.GetBytes(Key)), 0, 6).Replace("-", "").ToLowerInvariant();
 			Compilers[Key] = Name;
-			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}}}\n\n", Name, Text(S.Tool), Env, msfastbuild.CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
+			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}}}\n\n", Name, Text(S.Tool), Env, CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
 			return Name;
+		}
+
+		// The family of a compiler, and the files a remote worker needs beside it.
+		static string CompilerFiles(string Exe, bool IsRc)
+		{
+			StringBuilder S = new StringBuilder();
+			string FileName = Path.GetFileName(Exe).ToLowerInvariant();
+			if (IsRc)
+			{
+				S.Append("\t.CompilerFamily = 'custom'\n");
+			}
+			else if (FileName == "clang-cl.exe")
+			{
+				S.Append("\t.CompilerFamily = 'clang-cl'\n");
+			}
+			else
+			{
+				S.Append("\t.CompilerFamily = 'msvc'\n");
+				// The DLLs cl.exe loads from its own directory, plus the localized UI dll.
+				// The directory also carries IDE and sanitizer DLLs the compiler never touches.
+				string Dir = Path.GetDirectoryName(Exe);
+				var Needed = new Regex(@"^(c1|c1xx|c2|atlprov|tbbmalloc|vcruntime140.*|msvcp140.*|msobj140|mspdb140|mspdbcore|mspft140|mspdbst|cfgpersist|vcmeta|msvcdis140)\.dll$", RegexOptions.IgnoreCase);
+				var Extra = Directory.GetFiles(Dir, "*.dll").Where(f => Needed.IsMatch(Path.GetFileName(f))).ToList();
+				if (File.Exists(Path.Combine(Dir, "mspdbsrv.exe")))
+					Extra.Add(Path.Combine(Dir, "mspdbsrv.exe"));
+				string Clui = Path.Combine(Dir, "1033", "clui.dll");
+				if (!File.Exists(Clui))
+				{
+					var Loc = Directory.GetDirectories(Dir).Where(d => Path.GetFileName(d).All(char.IsDigit) && File.Exists(Path.Combine(d, "clui.dll"))).FirstOrDefault();
+					Clui = Loc != null ? Path.Combine(Loc, "clui.dll") : null;
+				}
+				if (Clui != null)
+					Extra.Add(Clui);
+				S.Append("\t.ExtraFiles =\n\t{\n");
+				S.Append(string.Join(",\n", Extra.Select(f => "\t\t'" + Escape(f) + "'")));
+				S.Append("\n\t}\n");
+			}
+			return S.ToString();
 		}
 
 		// A worker compiles preprocessed text, whose name doesn't tell the language.

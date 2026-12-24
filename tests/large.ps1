@@ -1,6 +1,6 @@
 # Builds a large solution with msfastbuild and checks that MSBuild and Visual Studio then find nothing to do.
-# large.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe -Solution FILE -Config NAME [-Mode '-x -z'] [-Edit FILE]
-param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [Parameter(Mandatory)][string]$Solution, [string]$Config = 'Release', [string]$Mode = '-x', [string]$Edit)
+# large.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe -Solution FILE -Config NAME [-Mode -z|ninja] [-Edit FILE]
+param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [Parameter(Mandatory)][string]$Solution, [string]$Config = 'Release', [string]$Mode, [string]$Edit)
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
 $msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
 $devenv = "$vs\Common7\IDE\devenv.com"
@@ -20,7 +20,7 @@ function Written($name, $most, $block) {
     if (-not $good) { Get-Content "$logs\$name.log" -Tail 60; $new | Select-Object -First 20 | ForEach-Object { "     $($_.FullName)" } }
 }
 $ext = if ($Mode -match 'ninja') { 'ninja' } else { 'bff' }
-$flags = @('-s', $Solution, '-c', $Config, '-f', 'x64', '-o', "large.$ext", '-b', $FBuild, '-a-summary') + ($Mode -replace 'ninja', '-x' -split ' ')
+$flags = @('-s', $Solution, '-c', $Config, '-f', 'x64', '-o', "large.$ext", '-b', $FBuild, '-a-summary') + $(if ($Mode -eq '-z') { '-z' })
 Written 'first' -1 { & $Tool @flags }
 Select-String '^MSBuild asked|^Left to MSBuild|^MSBuild (links|builds) |  building .*: |: error ' "$logs\first.log" | Select-Object -First 80 | ForEach-Object { "     $($_.Line.Trim())" }
 Select-String '^(--- Summary|Build:| - (Object|Library|Exe|DLL) |Time:| - (Real|Local))' "$logs\first.log" | ForEach-Object { "     $($_.Line.Trim())" }

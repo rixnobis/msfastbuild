@@ -30,12 +30,17 @@ function VisualStudio($log) { Written $log { & $devenv "$solution.sln" /build "$
 
 $cases = @(
     @{ solution = 'small'; config = 'Release'; run = 'x64\Release\app.exe'; prints = '7'; edits = 'only a.h', 'other.cc', 'common.h' }
+    @{ solution = 'small'; config = 'Release'; clang = 'app.vcxproj'; run = 'x64\Release\app.exe'; prints = '7'; edits = 'only a.h', 'other.cc', 'common.h' }
     @{ solution = 'hard'; config = 'Release'; run = 'out\Release\copied.exe', 'out\Release\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'inpch.h', 'sub\same.cc', 'dll.cc', 'add.asm', 'plain.c' }
     @{ solution = 'hard'; config = 'Debug'; run = 'out\Debug\copied.exe', 'out\Debug\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'sub\same.cc' }
 )
 foreach ($case in $cases) {
-    $solution = $case.solution; $config = $case.config; $want = @{}
-    Fresh $solution "$solution-$config-msbuild"
+    $solution = $case.solution; $config = $case.config; $want = @{}; $kind = "$config$(if ($case.clang) { '-clang' })"
+    function Start-Case($dir) {
+        Fresh $solution "$solution-$kind-$dir"
+        if ($case.clang) { (Get-Content $case.clang -Raw).Replace('$(DefaultPlatformToolset)', 'ClangCL') | Set-Content $case.clang -NoNewline }
+    }
+    Start-Case 'msbuild'
     $want.first = Written 'first' { & $msbuild "$solution.sln" /m /nologo /nr:false "/p:Configuration=$config" /p:Platform=x64 }
     $null = VisualStudio 'settle'; $null = VisualStudio 'settled'
     $want.current = UpToDate 'settled'
@@ -44,11 +49,11 @@ foreach ($case in $cases) {
     function Touch-Projects { Get-ChildItem *.vcxproj | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow } }
     Touch-Projects; $want.touched = VisualStudio 'touched'
 
-    foreach ($mode in '-t', '-t -z', '-x', '-x -z', 'ninja') {
-        "== $solution $config $mode"
-        Fresh $solution "$solution-$config$($mode -replace ' ')"
+    foreach ($mode in 'plain', '-z', 'ninja') {
+        "== $solution $kind $mode"
+        Start-Case ($mode -replace '-')
         $flags = @('-s', "$solution.sln", '-c', $config, '-f', 'x64', '-b', $FBuild, '-a-summary')
-        $flags += if ($mode -eq 'ninja') { '-x', '-o', "$solution.ninja" } else { @('-o', "$solution.bff") + ($mode -split ' ') }
+        $flags += switch ($mode) { 'ninja' { '-o', "$solution.ninja" } '-z' { '-z', '-o', "$solution.bff" } }
         Check 'first build makes everything' (Written 'first' { & $Tool @flags }) $want.first
         Select-String '^MSBuild asked|^Left to MSBuild|^MSBuild (links|builds) |  building .*: ' first.log | ForEach-Object { "      $($_.Line.Trim())" }
         Check 'the programs run' (($case.run | ForEach-Object { if (Test-Path $_) { & $_ } else { "no $_" } }) -join ' ') $case.prints
@@ -61,7 +66,6 @@ foreach ($case in $cases) {
         Check 'then nothing in Visual Studio' (VisualStudio 'devenv2') 'rc=0'
         Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'
         Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
-        if ($mode -like '-t*') { continue }
         Touch-Projects
         Check 'asking again builds nothing new' (Written 'touched' { & $Tool @flags }) $want.touched
         Check 'it did ask' @(Select-String '^Asking MSBuild' touched.log).Count 1
@@ -77,7 +81,7 @@ foreach ($project in 'app2', 'asm') {
     foreach ($mode in 'hard.bff', 'hard.ninja') {
         "== only $project, $mode"
         Fresh $solution "$solution-one-$project-$mode"
-        $flags = '-s', 'hard.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-x', '-o', $mode
+        $flags = '-s', 'hard.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
         # add.asm belongs to the custom steps, and those run for the whole solution while MSBuild is asked.
         Check 'the project and what it needs' ((Written 'first' { & $Tool @flags -p "$project.vcxproj" }) -replace ' add\.obj') ($first -replace ' add\.obj')
         Select-String '^MSBuild asked|^Left to MSBuild|  building .*: ' first.log | ForEach-Object { "      $($_.Line.Trim())" }
@@ -93,7 +97,7 @@ foreach ($mode in 'slow.bff', 'slow.ninja') {
     $solution = 'slow'; $config = 'Release'
     Fresh $solution "slow-$mode"
     1..$slow | ForEach-Object { "#include <regex>`n#include <windows.h>`nint f$_(const char* s) { return std::regex_match(s, std::regex(`"a+$_`")); }" | Set-Content "f$_.cc" }
-    $flags = "-s slow.sln -c Release -f x64 -b `"$FBuild`" -x -o $mode --host msfastbuild-test"
+    $flags = "-s slow.sln -c Release -f x64 -b `"$FBuild`" -o $mode --host msfastbuild-test"
     $stop = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'msfastbuild-test')
     $run = Start-Process $Tool $flags -PassThru -NoNewWindow:$false -WindowStyle Hidden
     $null = $run.Handle

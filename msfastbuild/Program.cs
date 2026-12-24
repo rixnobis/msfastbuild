@@ -1,0 +1,268 @@
+// Program.cs - builds a Visual Studio solution with FASTBuild or ninja, and lets MSBuild finish.
+// Copyright 2016 Liam Flookes and Yassine Riahi
+// Available under an MIT license, see license.txt.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+
+using CommandLine;
+using CommandLine.Text;
+using Microsoft.Build.Construction;
+using Microsoft.Build.Evaluation;
+using Microsoft.Build.Locator;
+
+namespace msfastbuild
+{
+	public class Options
+	{
+		[Option('s', "sln", DefaultValue = "",
+		HelpText = "The solution.")]
+		public string Solution { get; set; }
+
+		[Option('p', "vcproject", DefaultValue = "",
+		HelpText = "One project: with -s that project of the solution and what it needs, otherwise the project by itself.")]
+		public string Project { get; set; }
+
+		[Option('c', "config", DefaultValue = "Debug",
+		HelpText = "Configuration to build.")]
+		public string Config { get; set; }
+
+		[Option('f', "platform", DefaultValue = "x64",
+		HelpText = "Platform to build.")]
+		public string Platform { get; set; }
+
+		[Option('o', "output", DefaultValue = "",
+		HelpText = "The file to write for FASTBuild, or for ninja when the name ends in .ninja. Default: a file in the .vs folder beside the solution.")]
+		public string Output { get; set; }
+
+		[Option('a', "fbargs", DefaultValue = "",
+		HelpText = "Arguments to pass through to FASTBuild.")]
+		public string FBArgs { get; set; }
+
+		[Option('b', "fbpath", DefaultValue = "FBuild.exe",
+		HelpText = "Path to FASTBuild's FBuild.exe.")]
+		public string FBPath { get; set; }
+
+		[Option('g', "generateonly", DefaultValue = false,
+		HelpText = "Write the file and stop.")]
+		public bool GenerateOnly { get; set; }
+
+		[Option('r', "regen", DefaultValue = false,
+		HelpText = "Ask MSBuild for its command lines even when no project has changed.")]
+		public bool AlwaysRegenerate { get; set; }
+
+		[Option('z', "z7", DefaultValue = false,
+		HelpText = "Compile with /Z7 where the project asks for /Zi or /ZI, so FASTBuild can cache the objects.")]
+		public bool Z7 { get; set; }
+
+		[Option('d', "drive", DefaultValue = "",
+		HelpText = "A free drive letter that stands for the checkout during the build. FASTBuild's cache only hits where every path is the same, so with it other folders and other machines can share a cache.")]
+		public string Drive { get; set; }
+
+		[Option('v', "vs", DefaultValue = "",
+		HelpText = "Visual Studio to use: its major version (e.g. 18) or its directory. Defaults to the newest installed.")]
+		public string VSVersion { get; set; }
+
+		[Option("host", DefaultValue = "",
+		HelpText = "For programs that run msfastbuild: write UTF-8, and stop the build when the Windows event of this name is set.")]
+		public string HostEvent { get; set; }
+
+		// These two used to choose what is now the only way.
+		[Option('x', "exact", DefaultValue = false, HelpText = "Has no effect any more.")]
+		public bool Exact { get; set; }
+
+		[Option('t', "track", DefaultValue = false, HelpText = "Has no effect any more.")]
+		public bool Track { get; set; }
+
+		[HelpOption]
+		public string GetUsage()
+		{
+			return HelpText.AutoBuild(this, (HelpText current) => HelpText.DefaultParsingErrorsHandler(this, current));
+		}
+	}
+
+	public static class Program
+	{
+		static string VisualStudio = "";
+
+		static int Main(string[] Args)
+		{
+			var O = new Options();
+			if (!new Parser().ParseArguments(Args, O) || O.Solution.Length == 0 && O.Project.Length == 0)
+			{
+				Console.WriteLine(O.GetUsage());
+				return 1;
+			}
+			if (O.HostEvent.Length > 0)
+				Host.Start(O.HostEvent);
+
+			var Instances = MSBuildLocator.QueryVisualStudioInstances(VisualStudioInstanceQueryOptions.Default)
+				.OrderByDescending(i => i.Version).ToList();
+			if (O.VSVersion.Length > 0)
+				Instances = Instances.Where(i => i.Version.Major.ToString() == O.VSVersion
+					|| string.Equals(i.VisualStudioRootPath.TrimEnd('\\'), O.VSVersion.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)).ToList();
+			if (Instances.Count == 0)
+			{
+				Console.WriteLine("No Visual Studio installation found.");
+				return 1;
+			}
+			Console.WriteLine("Using " + Instances[0].Name + " " + Instances[0].Version + " at " + Instances[0].VisualStudioRootPath);
+			MSBuildLocator.RegisterInstance(Instances[0]);
+			VisualStudio = Instances[0].VisualStudioRootPath;
+
+			int Result = Build(O);
+			if (!Host.Cancelled)
+				return Result;
+			Console.WriteLine("Cancelled.");
+			return Host.CancelledExitCode;
+		}
+
+		static int Build(Options O)
+		{
+			string Target = Path.GetFullPath(O.Solution.Length > 0 ? O.Solution : O.Project);
+			if (!File.Exists(Target))
+			{
+				Console.WriteLine(Target + " doesn't exist.");
+				return 1;
+			}
+			var M = new MSBuild(Path.Combine(VisualStudio, "MSBuild", "Current", "Bin", "amd64", "MSBuild.exe"), Target, O.Config, O.Platform);
+			try
+			{
+				return Run(O, M);
+			}
+			catch (Exception E) when (!O.GenerateOnly)
+			{
+				Console.WriteLine("msfastbuild failed, so MSBuild builds alone: " + E);
+				return M.Build() ? 0 : 1;
+			}
+		}
+
+		// Beside Visual Studio's own files about the solution. The extension uses the same name.
+		static string DefaultOutput(string Target, string Config, string Platform)
+		{
+			string Name = Path.GetFileNameWithoutExtension(Target) + "-" + Config + "-" + Platform;
+			return Path.Combine(Path.GetDirectoryName(Target), ".vs", "msfastbuild", Regex.Replace(Name, @"[^\w.-]", "_") + ".bff");
+		}
+
+		[MethodImpl(MethodImplOptions.NoInlining)] // MSBuild's types are only there after RegisterInstance.
+		static int Run(Options O, MSBuild M)
+		{
+			string Output = O.Output.Length > 0 ? Path.GetFullPath(O.Output) : DefaultOutput(M.Target, O.Config, O.Platform);
+			Directory.CreateDirectory(Path.GetDirectoryName(Output));
+			string One = O.Solution.Length == 0 || O.Project.Length == 0 ? null : Path.GetFullPath(O.Project);
+			if (One != null && (M.OnlyProject = SolutionTarget(M.Target, One)) == null)
+			{
+				Console.WriteLine(One + " is not in " + M.Target + ".");
+				return 1;
+			}
+
+			string Calls = Output + ".calls";
+			string Settings = O.Config + "|" + O.Platform + "|" + M.Target + "|" + M.Exe + "|" + File.GetLastWriteTimeUtc(Assembly.GetExecutingAssembly().Location).Ticks;
+			if (O.AlwaysRegenerate || !Record.StillValid(Calls, Settings))
+			{
+				if (Directory.Exists(Calls))
+					Directory.Delete(Calls, true);
+				Directory.CreateDirectory(Calls);
+				Console.WriteLine("Asking MSBuild for its command lines");
+				File.WriteAllText(Output + ".record.targets", Record.Targets);
+				// A step that fails here gets its second chance in the last pass, and the calls after it are asked for again next time.
+				if (M.Record(Calls, Output + ".record.targets"))
+					Record.SaveInputs(Calls, Settings, M);
+			}
+			if (Host.Cancelled)
+				return Host.CancelledExitCode;
+			Plan P = Record.Read(Calls, O.Z7);
+			Func<Step, bool> Wanted = One == null ? s => true : Record.StepsOf(Calls, One, P);
+
+			DateTime Start = DateTime.UtcNow;
+			string Manifest;
+			if (Output.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
+				Manifest = RunNinja(O, P, Output, One != null, Wanted);
+			else
+				Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
+			if (O.GenerateOnly)
+				return 0;
+			if (Host.Cancelled)
+			{
+				Host.RemoveUnfinished(P.Steps, Start);
+				return Host.CancelledExitCode;
+			}
+			return M.Build(Manifest) ? 0 : 1;
+		}
+
+		// Both return the list of what they built, for the last pass, or null when there is none.
+
+		static string RunFastBuild(Options O, Plan P, string Output, bool Some, Func<Step, bool> Wanted)
+		{
+			int Before = P.Steps.Count;
+			P.Steps.RemoveAll(s => !BffWriter.CanWrite(s, P));
+			if (P.Steps.Count < Before)
+				P.Settle();
+			P.Report();
+			if (P.Steps.Count == 0)
+				return null;
+			var Writer = new BffWriter();
+			string Bff = Writer.Write(P);
+			if (O.Drive.Length > 0)
+			{
+				DriveMap.Mount(O.Drive, Output);
+				Bff = DriveMap.ToDrive(Bff, BffWriter.Escape);
+			}
+			// Unchanged text keeps its time, or FASTBuild would read it again.
+			if (!File.Exists(Output) || File.ReadAllText(Output) != Bff)
+				File.WriteAllText(Output, Bff);
+			if (O.GenerateOnly)
+				return null;
+			// The file always holds the whole solution, or FASTBuild would forget what it knows about the other projects.
+			var Nodes = Some ? Writer.NodesOf(P.Steps.Where(Wanted)).ToList() : new List<string> { "all" };
+			if (Nodes.Count == 0)
+				return null;
+			// An error stops nothing: MSBuild builds what is missing and reports what is really wrong.
+			var Info = new ProcessStartInfo(O.FBPath, "-config \"" + Output + "\" -nostoponerror " + O.FBArgs + " " + string.Join(" ", Nodes));
+			Info.UseShellExecute = false;
+			Info.WorkingDirectory = Path.GetDirectoryName(Output);
+			try
+			{
+				using (Process F = Process.Start(Info)) F.WaitForExit();
+			}
+			catch (System.ComponentModel.Win32Exception E)
+			{
+				Console.WriteLine("Can't run " + O.FBPath + ", so MSBuild builds alone: " + E.Message);
+				return null;
+			}
+			return Host.Cancelled ? null : Track.WriteManifest(P, O.FBPath, Output);
+		}
+
+		static string RunNinja(Options O, Plan P, string Output, bool Some, Func<Step, bool> Wanted)
+		{
+			P.Report();
+			List<Step> Targets = P.Steps.Where(Wanted).ToList();
+			if (Targets.Count == 0)
+				return null;
+			string Ninja = Path.Combine(VisualStudio, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja", "ninja.exe");
+			NinjaWriter.Write(P, Output, Ninja);
+			if (O.GenerateOnly)
+				return null;
+			// -k 0: errors stop nothing, as above.
+			NinjaWriter.Run(Ninja, "-k 0 -f \"" + Output + "\"" + (Some ? string.Concat(Targets.Select(s => " \"" + s.Output + "\"")) : ""), Console.WriteLine);
+			return Host.Cancelled ? null : Track.WriteManifest(P, NinjaWriter.Includes(Ninja, Output), Output);
+		}
+
+		// How MSBuild names a project of a solution: with its solution folders, and without the characters that mean something to it.
+		static string SolutionTarget(string Solution, string Project)
+		{
+			SolutionFile Sln = SolutionFile.Parse(Solution);
+			ProjectInSolution P = Sln.ProjectsInOrder.FirstOrDefault(p => p.ProjectType != SolutionProjectType.SolutionFolder && string.Equals(Path.GetFullPath(p.AbsolutePath), Project, StringComparison.OrdinalIgnoreCase));
+			if (P == null) return null;
+			string Name = P.ProjectName;
+			while (P.ParentProjectGuid != null && Sln.ProjectsByGuid.TryGetValue(P.ParentProjectGuid, out P))
+				Name = P.ProjectName + "\\" + Name;
+			return string.Concat(Name.Select(c => "%$@;.()'".IndexOf(c) < 0 ? c : '_'));
+		}
+	}
+}

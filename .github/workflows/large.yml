@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Options for msfastbuild: -t, -x, -x -z, ninja, or: extension, for a build in Visual Studio'
-        default: '-x -z'
+        description: 'fastbuild, -z, ninja, or: extension, for a build in Visual Studio'
+        default: 'fastbuild'
       only:
         description: 'redux, furnace or both'
         default: 'both'
