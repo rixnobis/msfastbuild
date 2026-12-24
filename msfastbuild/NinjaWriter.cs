@@ -19,6 +19,15 @@ namespace msfastbuild
 			S.Append("rule link\n  restat = 1\n  description = $out\n  command = " + Run + "\n");
 			// rc takes no response file.
 			S.Append("rule resource\n  description = $in\n  command = \"" + Value(Ninja) + "\" -t msvc -e $env -- \"$tool\" $args\n\n");
+			// To ninja two spellings are two files.
+			var Spelling = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			foreach (string O in P.Steps.SelectMany(s => s.Outputs)) Spelling[O] = O;
+			Func<string, string> PathOf = s =>
+			{
+				string First;
+				if (!Spelling.TryGetValue(s, out First)) Spelling[s] = First = s;
+				return Value(First).Replace(" ", "$ ").Replace(":", "$:");
+			};
 			var Environments = new Dictionary<string, string>();
 			foreach (Step T in P.Steps)
 			{
@@ -94,11 +103,6 @@ namespace msfastbuild
 		static string Value(string S)
 		{
 			return S.Replace("$", "$$");
-		}
-
-		static string PathOf(string S)
-		{
-			return Value(S).Replace(" ", "$ ").Replace(":", "$:");
 		}
 
 		// By the rules of the C runtime, which cl and link follow in response files too.

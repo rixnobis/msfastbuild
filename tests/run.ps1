@@ -190,6 +190,21 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'the event ran once more' ((Get-Content events.txt) -join ',') 'small Release,small Release'
 }
 
+# The project writes the name of the library in its own way, which ninja takes for another file.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== capitals, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-capitals-$mode"
+    (Get-Content app.vcxproj -Raw).Replace('</Project></ProjectReference>', '</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>').Replace('<Link>', '<Link><AdditionalDependencies>BigLibraryName1234.LIB;%(AdditionalDependencies)</AdditionalDependencies><AdditionalLibraryDirectories>$(SolutionDir)X64\$(Configuration)</AdditionalLibraryDirectories>') | Set-Content app.vcxproj -NoNewline
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' first.log).Count 0
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    Add-Content a.cc '// edited'
+    Check 'the library is built again and the program with it' (Written 'second' { & $Tool @flags }) 'rc=0 a.obj app.exe biglibraryname1234.lib'
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+}
+
 # An event between compiling and linking. CMake has one for libraries that export everything: it reads the objects and writes the .def file.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== pre-link event, $mode"
