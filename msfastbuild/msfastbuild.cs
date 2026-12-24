@@ -90,6 +90,7 @@ namespace msfastbuild
 	public static class Program
 	{
 		public static string MSBuildPath = "";
+		public static string VisualStudioPath = "";
 
 		static int Main(string[] args)
 		{
@@ -112,6 +113,7 @@ namespace msfastbuild
 			}
 			Console.WriteLine("Using " + instances[0].Name + " " + instances[0].Version + " at " + instances[0].VisualStudioRootPath);
 			MSBuildLocator.RegisterInstance(instances[0]);
+			VisualStudioPath = instances[0].VisualStudioRootPath;
 			MSBuildPath = Path.Combine(instances[0].VisualStudioRootPath, "MSBuild", "Current", "Bin", "amd64", "MSBuild.exe");
 			return Start(Opts);
 		}
@@ -402,6 +404,8 @@ namespace msfastbuild
 			// A step that fails here gets its second chance in the last pass.
 			Track.RunMSBuild(null, Calls, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform);
 			Plan P = Record.Read(Calls, CommandLineOptions.Z7);
+			if (BFFOutputFilePath.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
+				return RunNinja(P);
 			int Before = P.Steps.Count;
 			P.Steps.RemoveAll(s => !BffWriter.CanWrite(s, P));
 			if (P.Steps.Count < Before)
@@ -426,6 +430,22 @@ namespace msfastbuild
 				CommandLineOptions.FBArgs += " -nostoponerror";
 			ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath);
 			return Track.Run(CommandLineOptions.FBPath, BFFOutputFilePath, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+		}
+
+		static int RunNinja(Plan P)
+		{
+			P.Report();
+			string Ninja = Path.Combine(Program.VisualStudioPath, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja", "ninja.exe");
+			if (P.Steps.Count > 0)
+			{
+				NinjaWriter.Write(P, BFFOutputFilePath, Ninja);
+				if (CommandLineOptions.GenerateOnly)
+					return 0;
+				// -k 0: errors stop nothing, as below.
+				NinjaWriter.Run(Ninja, "-k 0 -f \"" + BFFOutputFilePath + "\"", Console.WriteLine);
+				Track.WriteManifest(P, NinjaWriter.Includes(Ninja, BFFOutputFilePath), BFFOutputFilePath + ".track.txt");
+			}
+			return Track.RunMSBuild(P.Steps.Count > 0 ? BFFOutputFilePath + ".track.txt" : null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 		}
 
 		static string TrackTarget()

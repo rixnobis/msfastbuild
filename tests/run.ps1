@@ -41,10 +41,11 @@ foreach ($case in $cases) {
     $want.current = UpToDate 'settled'
     foreach ($edit in $case.edits) { Add-Content $edit $(if ($edit -like '*.asm') { '; edited' } else { '// edited' }); $want[$edit] = VisualStudio 'edit' }
 
-    foreach ($mode in '-t', '-t -z', '-x', '-x -z') {
+    foreach ($mode in '-t', '-t -z', '-x', '-x -z', 'ninja') {
         "== $solution $config $mode"
         Fresh $solution "$solution-$config$($mode -replace ' ')"
-        $flags = @('-s', "$solution.sln", '-c', $config, '-f', 'x64', '-o', "$solution.bff", '-b', $FBuild, '-a-summary') + ($mode -split ' ')
+        $flags = @('-s', "$solution.sln", '-c', $config, '-f', 'x64', '-b', $FBuild, '-a-summary')
+        $flags += if ($mode -eq 'ninja') { '-x', '-o', "$solution.ninja" } else { @('-o', "$solution.bff") + ($mode -split ' ') }
         Check 'first build makes everything' (Written 'first' { & $Tool @flags }) $want.first
         Select-String '^MSBuild asked|^Left to MSBuild|^MSBuild (links|builds) |  building .*: ' first.log | ForEach-Object { "      $($_.Line.Trim())" }
         Check 'the programs run' (($case.run | ForEach-Object { if (Test-Path $_) { & $_ } else { "no $_" } }) -join ' ') $case.prints

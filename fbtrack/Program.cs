@@ -17,7 +17,7 @@ using System.Text;
 
 static class Program
 {
-	class Obj { public string Source; public string TLogDir; public int[] Deps; }
+	class Obj { public string Source; public string Also = ""; public string TLogDir; public int[] Deps; }
 
 	static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
 	static readonly Dictionary<string, string> Tools = new Dictionary<string, string>(NoCase);
@@ -88,7 +88,7 @@ static class Program
 			else if (P[0] == "P") Projects.Add(new KeyValuePair<string, string>(P[1], P[2]));
 			else if (P[0] == "T") Tools[P[1]] = P[2];
 			else if (P[0] == "O") Outputs[P[1]] = P[2];
-			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], TLogDir = P[3], Deps = P[4].Length == 0 ? new int[0] : P[4].Split(' ').Select(int.Parse).ToArray() };
+			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], TLogDir = P[3], Also = P.Length > 5 ? P[5] : "", Deps = P[4].Length == 0 ? new int[0] : P[4].Split(' ').Select(int.Parse).ToArray() };
 		}
 	}
 
@@ -167,6 +167,7 @@ static class Program
 				foreach (int Dep in Objects[D.Value].Deps)
 					Reads.Append(Files[Dep].ToUpperInvariant()).Append("\r\n");
 				Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
+				if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
 			}
 			WriteTracking(Group.Key, Self, Reads.ToString(), Writes.ToString());
 		}

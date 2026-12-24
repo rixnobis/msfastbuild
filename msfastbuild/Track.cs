@@ -78,6 +78,33 @@ namespace msfastbuild
 			return TLogDirs.TryGetValue(Output, out Dir) || (Dir = "") == "" && msfastbuild.CommandLineOptions.Exact;
 		}
 
+		// The manifest for a build that didn't go through FASTBuild.
+		public static void WriteManifest(Plan P, Dictionary<string, List<string>> Includes, string Manifest)
+		{
+			var Ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			var FileLines = new StringBuilder();
+			var Lines = new StringBuilder();
+			foreach (Step S in P.Steps)
+			{
+				if (!S.Compiles) { Lines.Append("O\t" + S.Output + "\t\n"); continue; }
+				List<string> Files;
+				if (!Includes.TryGetValue(S.Output, out Files)) continue; // Resources always go to the real rc.
+				var Deps = new List<int>();
+				foreach (string F in Files.Concat(S.AllInputs.Skip(1)))
+				{
+					int Id;
+					if (!Ids.TryGetValue(F, out Id))
+					{
+						Ids[F] = Id = Ids.Count;
+						FileLines.Append("F\t" + F + "\n");
+					}
+					Deps.Add(Id);
+				}
+				Lines.Append("C\t" + S.Output + "\t" + S.Inputs[0] + "\t\t" + string.Join(" ", Deps) + "\t" + (S.Kind == StepKind.Precompile ? S.Precompiled : "") + "\n");
+			}
+			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
+		}
+
 		// `FBuild -showdeps` prints the dependency database as a tree, two spaces per level:
 		//   Object <path>
 		//     Static            compiler, source
