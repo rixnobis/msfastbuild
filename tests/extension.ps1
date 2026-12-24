@@ -46,14 +46,33 @@ function Until($seconds, [scriptblock]$f) {
     while ($t.Elapsed.TotalSeconds -lt $seconds) { if (T $f) { return $true }; Start-Sleep -Milliseconds 300 }
     return $false
 }
-function Panes { T { @($dte.Windows.Item('{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}').Object.OutputWindowPanes) } }
-function Pane($name) {
-    foreach ($p in Panes) {
-        if ((T { $p.Name }) -eq $name) { return T { $d = $p.TextDocument; $d.StartPoint.CreateEditPoint().GetText($d.EndPoint) } }
+# PowerShell alone can't use these objects of Visual Studio's.
+$interop = "$vs\Common7\IDE\PublicAssemblies\Microsoft.VisualStudio.Interop.dll"
+Add-Type -Path $interop
+Add-Type -ReferencedAssemblies $interop, netstandard -TypeDefinition @'
+using System.Collections.Generic;
+using EnvDTE80;
+public static class Ide {
+    public static string Pane(object Dte, string Name) {
+        foreach (EnvDTE.OutputWindowPane P in ((DTE2)Dte).ToolWindows.OutputWindow.OutputWindowPanes)
+            if (P.Name == Name) return P.TextDocument.StartPoint.CreateEditPoint().GetText(P.TextDocument.EndPoint);
+        return "";
     }
-    ''
+    public static void Clear(object Dte) {
+        foreach (EnvDTE.OutputWindowPane P in ((DTE2)Dte).ToolWindows.OutputWindow.OutputWindowPanes)
+            if (P.Name == "Build" || P.Name == "FASTBuild") P.Clear();
+    }
+    public static string[] Errors(object Dte) {
+        var Result = new List<string>();
+        ErrorItems E = ((DTE2)Dte).ToolWindows.ErrorList.ErrorItems;
+        for (int I = 1; I <= E.Count; I++) Result.Add(System.IO.Path.GetFileName(E.Item(I).FileName) + " " + E.Item(I).Line + " " + E.Item(I).Description);
+        return Result.ToArray();
+    }
+    public static void Open(object Dte, int Number) { ((DTE2)Dte).ToolWindows.ErrorList.ErrorItems.Item(Number).Navigate(); }
 }
-function Clear-Panes { foreach ($p in Panes) { if ((T { $p.Name }) -in 'Build', 'FASTBuild') { T { $p.Clear() } } } }
+'@
+function Pane($name) { T { [Ide]::Pane($dte, $name) } }
+function Clear-Panes { T { [Ide]::Clear($dte) } }
 function Run($command) { T { $dte.ExecuteCommand($command) } }
 # How our build ended, once Visual Studio's own is over too.
 function Finish($seconds = 240) {
@@ -121,12 +140,11 @@ try {
     Clear-Panes; Run 'FASTBuild.BuildSolution'; Finish
     Picture '3-mistake'
     Check 'the build fails' $result 'Build failed'
-    Add-Type -ReferencedAssemblies "$vs\Common7\IDE\PublicAssemblies\Microsoft.VisualStudio.Interop.dll", netstandard -TypeDefinition 'public static class EL { public static object Get(object o) { return ((EnvDTE80.DTE2)o).ToolWindows.ErrorList; } }'
-    $list = T { [EL]::Get($dte) }
-    $errors = @(1..(T { $list.ErrorItems.Count }) | ForEach-Object { $n = $_; T { $list.ErrorItems.Item($n) } } | Where-Object { $_.Description -match 'notDeclared' })
-    $errors | ForEach-Object { "      $($_.FileName) $($_.Line) $($_.Project) $($_.Description)" }
-    Check 'the error list has it, once, with its place' (($errors | ForEach-Object { "$(Split-Path $_.FileName -Leaf) $($_.Line)" }) -join '; ') "other.cc $line"
-    if ($errors) { T { $errors[0].Navigate() }; Check 'a double click goes there' (T { "$($dte.ActiveDocument.Name) $($dte.ActiveDocument.Selection.ActivePoint.Line)" }) "other.cc $line" }
+    $errors = @(T { [Ide]::Errors($dte) })
+    $errors | ForEach-Object { "      $_" }
+    $about = @($errors | Where-Object { $_ -match 'notDeclared' })
+    Check 'the error list has it, once, with its place' (($about -replace '^(\S+ \d+).*', '$1') -join '; ') "other.cc $line"
+    if ($about) { T { [Ide]::Open($dte, 1 + [Array]::IndexOf($errors, $about[0])) }; Check 'a double click goes there' (T { "$($dte.ActiveDocument.Name) $($dte.ActiveDocument.Selection.ActivePoint.Line)" }) "other.cc $line" }
     [IO.File]::WriteAllText("$pwd\other.cc", $code)
 
     "== one project"
