@@ -25,14 +25,15 @@ namespace msfastbuild
 			if (Count < 0)
 				return false;
 			Console.WriteLine("Tracking " + Count + " objects through MSBuild");
-			return RunMSBuild(Manifest, MSBuild, Target, Config, Platform);
+			return RunMSBuild(Manifest, null, MSBuild, Target, Config, Platform);
 		}
 
-		// With a manifest, fbtrack stands in for the tools. Without one, this is a plain build.
-		public static bool RunMSBuild(string Manifest, string MSBuild, string Target, string Config, string Platform)
+		// With a manifest, fbtrack stands in for the tools and passes on what FASTBuild made. With a directory for calls it only
+		// writes down how the tools are called. With neither, this is a plain build.
+		public static bool RunMSBuild(string Manifest, string Calls, string MSBuild, string Target, string Config, string Platform)
 		{
 			string Arguments = "\"" + Target + "\" /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
-			if (Manifest != null)
+			if (Manifest != null || Calls != null)
 			{
 				string ToolDir = CopyStub();
 				if (ToolDir == null)
@@ -40,10 +41,14 @@ namespace msfastbuild
 				Arguments += string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + ToolDir + "\""))
 					+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
 			}
+			if (Calls != null)
+				Arguments += Record.Properties;
 			var Info = new ProcessStartInfo(MSBuild, Arguments);
 			Info.UseShellExecute = false;
 			if (Manifest != null)
 				Info.EnvironmentVariables["MSFB_MANIFEST"] = Manifest;
+			if (Calls != null)
+				Info.EnvironmentVariables["MSFB_CALLS"] = Calls;
 			using (Process P = Process.Start(Info))
 			{
 				P.WaitForExit();
@@ -62,9 +67,15 @@ namespace msfastbuild
 			}
 			string ToolDir = Path.Combine(Here, "fbtrack");
 			Directory.CreateDirectory(ToolDir);
-			foreach (string Tool in Tools.Keys)
+			foreach (string Tool in Tools.Keys.Concat(new[] { "cl.exe", "link.exe", "lib.exe", "rc.exe", "clang-cl.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe" }).Distinct(StringComparer.OrdinalIgnoreCase))
 				File.Copy(Stub, Path.Combine(ToolDir, Tool), true);
 			return ToolDir;
+		}
+
+		// With -x the projects are not read here, and fbtrack finds the directory by itself.
+		static bool FindDir(string Output, out string Dir)
+		{
+			return TLogDirs.TryGetValue(Output, out Dir) || (Dir = "") == "" && msfastbuild.CommandLineOptions.Exact;
 		}
 
 		// `FBuild -showdeps` prints the dependency database as a tree, two spaces per level:
@@ -94,7 +105,7 @@ namespace msfastbuild
 			Action Flush = () =>
 			{
 				string Dir;
-				if (Object != null && Source != null && Usable && TLogDirs.TryGetValue(Object, out Dir))
+				if (Object != null && Source != null && Usable && FindDir(Object, out Dir))
 				{
 					Lines.Append("C\t" + Object + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\n");
 					Count++;
@@ -143,7 +154,7 @@ namespace msfastbuild
 					else if ((Kind == "Exe" || Kind == "DLL" || Kind == "Library") && Name.Length > 0)
 					{
 						string Dir;
-						if (TLogDirs.TryGetValue(Name, out Dir))
+						if (FindDir(Name, out Dir))
 							Lines.Append("O\t" + Name + "\t" + Dir + "\n");
 					}
 				}

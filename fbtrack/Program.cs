@@ -32,19 +32,44 @@ static class Program
 		string Self = Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName);
 		string Raw = SkipProgramName(Environment.CommandLine);
 		LoadManifest(Environment.GetEnvironmentVariable("MSFB_MANIFEST"));
-		string Real;
-		if (!Tools.TryGetValue(Self, out Real))
+		string Real = OnPath(Self);
+		if (Real == null && !Tools.TryGetValue(Self, out Real))
 		{
 			Console.Error.WriteLine("fbtrack : error FBT1: no real " + Self + " in MSFB_MANIFEST");
 			return 1;
 		}
 		List<string> Args = Expand(Raw);
+		string Calls = Environment.GetEnvironmentVariable("MSFB_CALLS");
+		if (!string.IsNullOrEmpty(Calls))
+			return WriteDown(Calls, Self, Real, Args);
 		switch (Path.GetFileNameWithoutExtension(Self).ToLowerInvariant())
 		{
 			case "cl": case "clang-cl": return Compile(Self, Real, Raw, Args);
 			case "rc": case "llvm-rc": return Resource(Real, Raw, Args);
 			default: return Link(Self, Real, Raw, Args);
 		}
+	}
+
+	// MSBuild puts the directory of the real tool on the PATH, so a solution can mix toolsets.
+	static string OnPath(string Self)
+	{
+		string Here = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
+		return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Select(d => d.Trim().Trim('"')).Where(d => d.Length > 0 && !NoCase.Equals(d.TrimEnd('\\'), Here))
+			.Select(d => Path.Combine(d, Self)).FirstOrDefault(File.Exists);
+	}
+
+	// First pass of msfastbuild -x: only the call matters. Names sort in the order of the calls.
+	static int WriteDown(string Dir, string Self, string Real, List<string> Args)
+	{
+		var Lines = new List<string> { "tool\t" + Self, "real\t" + Real, "cwd\t" + Environment.CurrentDirectory };
+		foreach (string Name in new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH", "PATH", "CL", "_CL_", "LINK", "_LINK_", "TMP", "TEMP", "SystemRoot" })
+		{
+			string Value = Environment.GetEnvironmentVariable(Name);
+			if (!string.IsNullOrEmpty(Value)) Lines.Add("env\t" + Name + "=" + Value);
+		}
+		Lines.AddRange(Args.Select(a => "arg\t" + a));
+		File.WriteAllLines(Path.Combine(Dir, DateTime.UtcNow.Ticks + "-" + Process.GetCurrentProcess().Id + ".rec"), Lines);
+		return 0;
 	}
 
 	static void LoadManifest(string Name)

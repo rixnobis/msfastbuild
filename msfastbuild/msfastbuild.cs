@@ -68,6 +68,10 @@ namespace msfastbuild
 		HelpText = "With -o: after the build, run MSBuild over the solution once so it writes its tracking files. The next MSBuild or F5 then rebuilds only what changed.")]
 		public bool Track { get; set; }
 
+		[Option('x', "exact", DefaultValue = false,
+		HelpText = "With -o: let MSBuild say how it would call the compiler and linker, instead of working that out from the projects, and build that. Includes -t.")]
+		public bool Exact { get; set; }
+
 		[Option('d', "drive", DefaultValue = "",
 		HelpText = "With -o: a free drive letter that stands for the checkout during the build. FASTBuild's cache only hits where every path is the same, so with it other folders and other machines can share a cache.")]
 		public string Drive { get; set; }
@@ -174,6 +178,9 @@ namespace msfastbuild
 				Console.WriteLine(CommandLineOptions.GetUsage());
 				return 1;
 			}
+
+			if (CommandLineOptions.Exact)
+				return RunExact();
 
 			List <string> ProjectsToBuild = new List<string>();
 			var SolutionReferences = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -345,7 +352,7 @@ namespace msfastbuild
 					Console.WriteLine("There is nothing for FASTBuild to build.");
 					if (Failures > 0 || !CanLeave || CommandLineOptions.GenerateOnly)
 						return Failures == 0 ? 0 : 1;
-					return Track.RunMSBuild(null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+					return Track.RunMSBuild(null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 				}
 				StringBuilder Header = new StringBuilder();
 				Header.Append(SettingsBlock(First.Proj));
@@ -376,6 +383,33 @@ namespace msfastbuild
 
 			Console.WriteLine(ProjectsBuilt + "/" + EvaluatedProjects.Count + " built.");
 			return Failures == 0 ? 0 : 1;
+		}
+
+		static int RunExact()
+		{
+			if (string.IsNullOrEmpty(CommandLineOptions.OneBff))
+			{
+				Console.WriteLine("-x needs -o.");
+				return 1;
+			}
+			if (!string.IsNullOrEmpty(CommandLineOptions.Solution))
+				SolutionPath = Path.GetFullPath(CommandLineOptions.Solution);
+			BFFOutputFilePath = Path.GetFullPath(CommandLineOptions.OneBff);
+			string Calls = BFFOutputFilePath + ".calls";
+			if (Directory.Exists(Calls))
+				Directory.Delete(Calls, true);
+			Directory.CreateDirectory(Calls);
+			// A step that fails here gets its second chance in the last pass.
+			Track.RunMSBuild(null, Calls, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform);
+			if (!Record.Write(Calls, BFFOutputFilePath, CommandLineOptions.Z7))
+				return Track.RunMSBuild(null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+			if (CommandLineOptions.GenerateOnly)
+				return 0;
+			// An error stops nothing: MSBuild builds what is missing and reports what is really wrong.
+			if (!CommandLineOptions.FBArgs.Contains("-nostoponerror"))
+				CommandLineOptions.FBArgs += " -nostoponerror";
+			ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath);
+			return Track.Run(CommandLineOptions.FBPath, BFFOutputFilePath, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 		}
 
 		static string TrackTarget()
@@ -453,7 +487,7 @@ namespace msfastbuild
 		{
 			string projectDir = Path.GetDirectoryName(ProjectPath) + "\\";
 
-			string BatchFileText = "@echo off\n"
+			string BatchFileText = VcvarsAll == "" ? "@\"" + CommandLineOptions.FBPath + "\" %*" : "@echo off\n"
 				+ "%comspec% /c \"\"" + VcvarsAll + "\" " + VcvarsArch
 				+ " && \"" + CommandLineOptions.FBPath  +"\" %*\"";
 			File.WriteAllText(projectDir + "fb.bat", BatchFileText);
@@ -652,6 +686,16 @@ namespace msfastbuild
 			S.AppendFormat("\t.Executable = '{0}'\n", Esc(Exe));
 			if (!IsRc)
 				S.Append("\t.Environment =\n\t{\n" + EnvBody(P) + "\n\t}\n");
+			S.Append(CompilerFiles(Exe, IsRc));
+			S.Append("}\n\n");
+			CompilerNodes[Name] = S.ToString();
+			return Name;
+		}
+
+		// The family of a compiler, and the files a remote worker needs beside it.
+		public static string CompilerFiles(string Exe, bool IsRc)
+		{
+			StringBuilder S = new StringBuilder();
 			string FileName = Path.GetFileName(Exe).ToLowerInvariant();
 			if (IsRc)
 			{
@@ -683,9 +727,7 @@ namespace msfastbuild
 				S.Append(string.Join(",\n", Extra.Select(f => "\t\t'" + Esc(f) + "'")));
 				S.Append("\n\t}\n");
 			}
-			S.Append("}\n\n");
-			CompilerNodes[Name] = S.ToString();
-			return Name;
+			return S.ToString();
 		}
 
 		static string SettingsBlock(Project P)
