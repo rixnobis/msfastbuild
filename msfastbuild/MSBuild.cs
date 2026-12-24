@@ -13,6 +13,7 @@ namespace msfastbuild
 	{
 		public readonly string Exe, Target, Config, Platform;
 		public string OnlyProject = null; // The MSBuild target of one project of the solution.
+		public bool EventsDone; // Whether the pre-build events ran already.
 
 		public MSBuild(string Exe, string Target, string Config, string Platform)
 		{
@@ -35,14 +36,29 @@ namespace msfastbuild
 			if (Manifest == null)
 				return Run(Only + " /m", null, null);
 			Track.MakePdbs();
-			return Run(Only + " /m" + Tools(), "MSFB_MANIFEST", Manifest);
+			return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : "") + Tools(), "MSFB_MANIFEST", Manifest);
 		}
 
-		bool Run(string Arguments, string Name, string Value)
+		// Runs only the pre-build events.
+		public bool RunEvents(List<string[]> Events, string FileName)
+		{
+			Func<string, string> Text = s => System.Security.SecurityElement.Escape(string.Concat(s.Select(c => "%;$@'()*?=".IndexOf(c) < 0 ? c.ToString() : "%" + ((int)c).ToString("X2"))));
+			string Solution = Target.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? "" : string.Concat(new[]
+			{
+				"SolutionDir=" + Text(Path.GetDirectoryName(Target) + "\\"), "SolutionPath=" + Text(Target), "SolutionFileName=" + Text(Path.GetFileName(Target)),
+				"SolutionName=" + Text(Path.GetFileNameWithoutExtension(Target)), "SolutionExt=" + Text(Path.GetExtension(Target))
+			}.Select(p => ";" + p));
+			File.WriteAllText(FileName, "<Project DefaultTargets=\"Build\">\n  <ItemGroup>\n" + string.Concat(Events.Select(e =>
+				"    <P Include=\"" + Text(e[0]) + "\" Properties=\"Configuration=" + Text(e[1]) + ";Platform=" + Text(e[2]) + Solution + "\" />\n"))
+				+ "  </ItemGroup>\n  <Target Name=\"Build\">\n    <MSBuild Projects=\"@(P)\" Targets=\"SetBuildDefaultEnvironmentVariables;PreBuildEvent\" BuildInParallel=\"true\" />\n  </Target>\n</Project>\n");
+			return Run(" /m", null, null, FileName);
+		}
+
+		bool Run(string Arguments, string Name, string Value, string Project = null)
 		{
 			if (Host.Cancelled)
 				return false;
-			var Info = new ProcessStartInfo(Exe, "\"" + Target + "\"" + Arguments + " /nr:false /nologo /v:m \"/p:Configuration=" + Escape(Config) + "\" \"/p:Platform=" + Escape(Platform) + "\"");
+			var Info = new ProcessStartInfo(Exe, "\"" + (Project ?? Target) + "\"" + Arguments + " /nr:false /nologo /v:m \"/p:Configuration=" + Escape(Config) + "\" \"/p:Platform=" + Escape(Platform) + "\"");
 			Info.UseShellExecute = false;
 			if (Name != null)
 				Info.EnvironmentVariables[Name] = Value;

@@ -18,9 +18,9 @@ Then, for the Release x64 configuration of a solution:
 
 What happens then:
 
-1. MSBuild runs over the solution once with a small program, `fbtrack.exe`, in place of the compiler, linker, librarian and resource compiler. It only writes down how it was called. Custom build steps really run here, so generated headers exist. This is only repeated after a project, a property sheet or the input of a custom step has changed.
+1. MSBuild runs over the solution once with a small program, `fbtrack.exe`, in place of the compiler, linker, librarian and resource compiler. It only writes down how it was called. Custom build steps and pre-build events really run here, so generated headers exist. This is only repeated after a project, a property sheet or the input of a custom step has changed; otherwise only the pre-build events run.
 2. FASTBuild builds what was written down.
-3. MSBuild runs once more. It builds what is missing, if anything, runs the build events, and writes the files by which Visual Studio knows what is up to date.
+3. MSBuild runs once more. It builds what is missing, if anything, runs the events after the build, and writes the files by which Visual Studio knows what is up to date.
 
 So the options are the ones Visual Studio uses, and a file FASTBuild can't build is still built. msfastbuild lists those under "Left to MSBuild".
 

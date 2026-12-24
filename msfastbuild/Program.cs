@@ -212,6 +212,12 @@ namespace msfastbuild
 				bool Complete = M.Record(Calls, Output + ".record.targets");
 				if (!Host.Cancelled)
 					Record.SaveInputs(Calls, Settings, M, Complete);
+				M.EventsDone = Complete;
+			}
+			else if (!O.GenerateOnly)
+			{
+				List<string[]> Events = Record.Events(Calls);
+				if (Events.Count > 0) M.EventsDone = M.RunEvents(Events, Output + ".events.proj");
 			}
 			if (Host.Cancelled)
 				return Host.CancelledExitCode;

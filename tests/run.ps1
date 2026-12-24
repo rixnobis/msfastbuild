@@ -163,6 +163,26 @@ foreach ($mode in 'hard.bff', 'hard.ninja') {
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
 }
 
+# A header that is written by a pre-build event, at every build and when the project hasn't changed.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== pre-build event, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-event-$mode"
+    (Get-Content app.vcxproj -Raw).Replace('<Link>', '<PreBuildEvent><Command>copy /y "$(SolutionDir)version.txt" "$(ProjectDir)version.h" &amp;&amp; echo $(SolutionName) $(Configuration)&gt;&gt;"$(ProjectDir)events.txt"</Command></PreBuildEvent><Link>') | Set-Content app.vcxproj -NoNewline
+    Set-Content version.txt '#define O 4'; Set-Content other.cc "#include `"version.h`"`nint o() { return O; }"
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+    Check 'the program runs' (& .\x64\Release\app.exe) 7
+    Check 'the event ran once' ((Get-Content events.txt) -join ',') 'small Release'
+    Set-Content version.txt '#define O 5'
+    Check 'what it writes has changed' (Written 'second' { & $Tool @flags }) 'rc=0 app.exe other.obj'
+    Check 'without asking for the command lines' @(Select-String '^Asking MSBuild' second.log).Count 0
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' second.log).Count 0
+    Check 'the program runs' (& .\x64\Release\app.exe) 8
+    Check 'the event ran once more' ((Get-Content events.txt) -join ',') 'small Release,small Release'
+}
+
 "== cache"
 $solution = 'small'; $config = 'Release'
 Fresh $solution 'small-cache'

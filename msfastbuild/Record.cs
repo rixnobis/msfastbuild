@@ -29,6 +29,8 @@ namespace msfastbuild
 			+ "  <Target Name=\"MsfastbuildRecordState\" AfterTargets=\"InitializeBuildStatus\">\n    <WriteLinesToFile File=\"$(LastBuildState)\" Lines=\"@(_ReadProjectStateLine)\" Overwrite=\"true\" Condition=\"'@(_ReadProjectStateLine)' != ''\" />\n    <Delete Files=\"$(LastBuildState)\" Condition=\"'@(_ReadProjectStateLine)' == ''\" />\n  </Target>\n"
 			// Nothing is built yet. Should it stay that way, Visual Studio must not take this for a finished build.
 			+ "  <Target Name=\"MsfastbuildRecordUnfinished\" AfterTargets=\"FinalizeBuildStatus\">\n    <Touch Files=\"$(LastBuildUnsuccessful)\" AlwaysCreate=\"true\" Condition=\"'$(LastBuildUnsuccessful)' != ''\" />\n  </Target>\n"
+			// Pre-build events may write headers, so they have to run before every build.
+			+ "  <Target Name=\"MsfastbuildRecordEvents\" AfterTargets=\"PreBuildEvent\" Condition=\"'$(PreBuildEventUseInBuild)' != 'false'\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).event\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)\" Condition=\"'%(PreBuildEvent.Command)' != ''\" />\n  </Target>\n"
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
 			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'))|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(TLogLocation)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
@@ -43,6 +45,12 @@ namespace msfastbuild
 			if (!File.Exists(Name)) return false;
 			string[] Lines = File.ReadAllLines(Name);
 			return Lines[0] == Settings && Lines.Skip(1).All(l => l == Stamp(l.Substring(l.IndexOf('|') + 1)));
+		}
+
+		// The project, configuration and platform of each pre-build event.
+		public static List<string[]> Events(string Dir)
+		{
+			return Directory.GetFiles(Dir, "*.event").Select(f => File.ReadLines(f).First().Split('|')).ToList();
 		}
 
 		static string Stamp(string Name)
