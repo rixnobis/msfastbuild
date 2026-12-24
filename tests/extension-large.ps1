@@ -24,7 +24,7 @@ try {
     Picture '1-built'
     Check 'then Visual Studio finds nothing to do' ((Summary) -match $Want) $true
     T { [Ide]::Option($dte, 'BeforeVisualStudio', $true) }
-    Add-Content $Edit '// edited'
+    Edit $Edit '// edited'
     Timed 'one edited file' 'Build.BuildSolution' 900
     Check 'then Visual Studio finds nothing to do' ((Summary) -match $Want) $true
     Timed 'nothing edited' 'Build.BuildSolution' 900

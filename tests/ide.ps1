@@ -39,6 +39,10 @@ function T([scriptblock]$f) {
         try { return & $f } catch { if ($k -gt 120 -or $_.Exception.ToString() -notmatch '80010001|8001010A|rejected|busy') { throw }; Start-Sleep -Milliseconds 500 }
     }
 }
+# Visual Studio may be reading the file.
+function Edit($file, $text) {
+    for ($k = 0; ; $k++) { try { Add-Content $file $text; return } catch { if ($k -gt 20) { throw }; Start-Sleep -Milliseconds 500 } }
+}
 function Until($seconds, [scriptblock]$f) {
     $t = [Diagnostics.Stopwatch]::StartNew()
     while ($t.Elapsed.TotalSeconds -lt $seconds) { if (T $f) { return $true }; Start-Sleep -Milliseconds 300 }

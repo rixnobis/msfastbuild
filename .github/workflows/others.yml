@@ -2,8 +2,6 @@ name: Other people's solutions
 
 # Builds open source programs with msfastbuild, to find what it can't do. Started by hand.
 on:
-  push:
-    branches: [other-solutions]
   workflow_dispatch:
     inputs:
       only:
@@ -38,7 +36,7 @@ jobs:
         id: choose
         shell: bash
         run: |
-          case ",${{ inputs.only || 'all' }}," in *,all,*|*,${{ matrix.name }},*) echo go=1 >> "$GITHUB_OUTPUT";; esac
+          case ",${{ inputs.only }}," in *,all,*|*,${{ matrix.name }},*) echo go=1 >> "$GITHUB_OUTPUT";; esac
       - uses: actions/checkout@v4
         if: steps.choose.outputs.go
         with:

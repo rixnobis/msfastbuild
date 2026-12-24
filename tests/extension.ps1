@@ -58,12 +58,12 @@ try {
 
     "== FASTBuild before Visual Studio's own commands"
     T { [Ide]::Option($dte, 'BeforeVisualStudio', $true) }
-    Add-Content other.cc '// edited'
+    Edit other.cc '// edited'
     Clear-Panes; Run 'Build.BuildSolution'; Finish
     Check 'Build Solution' $result 'FASTBuild is done'
     "      $(Summary)"
     Check 'and Visual Studio after it' ((Summary) -match '0 succeeded, 0 failed, 2 up-to-date') $true
-    Add-Content other.cc '// edited again'
+    Edit other.cc '// edited again'
     T { [Ide]::StartWith($dte, 'app.vcxproj') }
     Clear-Panes; Run 'Debug.Start'; Finish
     Check 'F5' $result 'FASTBuild is done'
