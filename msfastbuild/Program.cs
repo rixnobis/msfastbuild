@@ -310,6 +310,9 @@ namespace msfastbuild
 			SolutionFile Sln = SolutionFile.Parse(Solution);
 			ProjectInSolution P = Sln.ProjectsInOrder.FirstOrDefault(p => p.ProjectType != SolutionProjectType.SolutionFolder && string.Equals(Path.GetFullPath(p.AbsolutePath), Project, StringComparison.OrdinalIgnoreCase));
 			if (P == null) return null;
+			// MSBuild's own method, as it hides the folders of a .slnx.
+			MethodInfo Unique = typeof(ProjectInSolution).GetMethod("GetUniqueProjectName", BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+			if (Unique != null) return (string)Unique.Invoke(P, null);
 			string Name = P.ProjectName;
 			while (P.ParentProjectGuid != null && Sln.ProjectsByGuid.TryGetValue(P.ParentProjectGuid, out P))
 				Name = P.ProjectName + "\\" + Name;
