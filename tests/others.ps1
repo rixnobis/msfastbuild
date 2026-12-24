@@ -36,6 +36,8 @@ if ($Compare) {
     Written 'reference-again' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
     robocopy . "$Logs\reference" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     Everything > "$Logs\files-reference.txt"
+    # robocopy would go through links to directories and delete what they point to.
+    Get-ChildItem . -Recurse -Force -Directory -Attributes ReparsePoint | ForEach-Object { $_.Delete() }
     robocopy $aside . /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     "      and put back: $(@(Get-ChildItem . -Recurse -File -Include *.obj, *.tlog).Count) objects and tracking files left"
 }
