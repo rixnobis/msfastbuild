@@ -113,6 +113,7 @@ function Start-VisualStudio($solution) {
     for ($k = 0; $k -lt 120 -and -not $script:dte; $k++) { Start-Sleep 1; Answer 'Skip and add accounts later.', 'Skip this for now.', 'Start Visual Studio'; try { $script:dte = [Runtime.InteropServices.Marshal]::GetActiveObject('VisualStudio.DTE.18.0') } catch { } }
     if (-not $script:dte) { Picture 'no-automation'; throw 'Visual Studio gives no automation object' }
     if (-not (Until 180 { $dte.Solution.IsOpen -and $dte.Solution.SolutionBuild.ActiveConfiguration })) { Picture 'no-solution'; throw 'the solution does not open' }
+    $null = Until 60 { $dte.MainWindow }
     T { $dte.MainWindow.WindowState = 1; $dte.MainWindow.Activate() } # maximized
 }
 function Stop-VisualStudio {
