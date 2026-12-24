@@ -29,6 +29,13 @@ namespace msfastbuild
 			return Run(" /m " + Tools() + msfastbuild.Record.Properties + Import(Targets), "MSFB_CALLS", Calls);
 		}
 
+		// Many targets run again when a file the project imports is newer than what they made, and this one is not a part of the project.
+		public static void WriteTargets(string FileName, string Text)
+		{
+			File.WriteAllText(FileName, Text);
+			File.SetLastWriteTimeUtc(FileName, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+		}
+
 		static string Import(string Targets)
 		{
 			return " \"/p:ForceImportAfterCppTargets=" + Escape(Targets) + "\"";
@@ -43,7 +50,7 @@ namespace msfastbuild
 			Track.MakePdbs();
 			// Or MSBuild deletes the object of every call with a single source first. Visual Studio 2022 doesn't listen to the property.
 			string Targets = Manifest + ".targets";
-			File.WriteAllText(Targets, "<Project>\n  <Target Name=\"MsfastbuildKeep\" BeforeTargets=\"ClCompile\" Condition=\"'@(ClCompile)' != ''\">\n    <ItemGroup>\n      <ClCompile><DeleteOutputBeforeExecute>false</DeleteOutputBeforeExecute></ClCompile>\n    </ItemGroup>\n  </Target>\n</Project>\n");
+			WriteTargets(Targets, "<Project>\n  <Target Name=\"MsfastbuildKeep\" BeforeTargets=\"ClCompile\" Condition=\"'@(ClCompile)' != ''\">\n    <ItemGroup>\n      <ClCompile><DeleteOutputBeforeExecute>false</DeleteOutputBeforeExecute></ClCompile>\n    </ItemGroup>\n  </Target>\n</Project>\n");
 			return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : "") + Tools() + Import(Targets), "MSFB_MANIFEST", Manifest);
 		}
 

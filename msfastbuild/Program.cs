@@ -206,7 +206,7 @@ namespace msfastbuild
 					Directory.Delete(Calls, true);
 				Directory.CreateDirectory(Calls);
 				Console.WriteLine("Asking MSBuild for its command lines");
-				File.WriteAllText(Output + ".record.targets", Record.Targets);
+				MSBuild.WriteTargets(Output + ".record.targets", Record.Targets);
 				// A step that fails here gets its second chance in the last pass, and the calls after it are asked for again next time.
 				bool Complete = M.Record(Calls, Output + ".record.targets");
 				if (!Host.Cancelled)

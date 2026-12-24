@@ -299,6 +299,26 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'what it writes is in the program' (& .\x64\Release\app.exe) 8
 }
 
+# A target that runs when the project or something it imports is newer than what it makes, as C++/WinRT, Qt and others have them.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== a target of the project, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-target-$mode"
+    (Get-Content app.vcxproj -Raw) -replace '</Project>\s*$', '<Target Name="MakeHeader" BeforeTargets="ClCompile" Inputs="$(MSBuildAllProjects);version.txt" Outputs="version.h"><Copy SourceFiles="version.txt" DestinationFiles="version.h" /><Touch Files="version.h" /><Exec Command="echo made&gt;&gt;made.txt" /></Target></Project>' | Set-Content app.vcxproj -NoNewline
+    Set-Content version.txt '#define O 4'; Set-Content other.cc "#include `"version.h`"`nint o() { return O; }"
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+    Check 'the target ran once' @(Get-Content made.txt).Count 1
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    $null = Written 'regen' { & $Tool @flags -r }
+    Check 'nor does it run when asked for the command lines again' @(Get-Content made.txt).Count 1
+    Set-Content version.txt '#define O 5'
+    $null = Written 'second' { & $Tool @flags }
+    Check 'its input has changed' (& .\x64\Release\app.exe) 8
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+}
+
 # A type library, which no list of included files names.
 foreach ($mode in 'mixed.bff', 'mixed.ninja') {
     "== type library, $mode"
