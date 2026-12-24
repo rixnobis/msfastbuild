@@ -68,6 +68,13 @@ public static class Ide {
         for (int I = 1; I <= E.Count; I++) Result.Add(System.IO.Path.GetFileName(E.Item(I).FileName) + " " + E.Item(I).Line + " " + E.Item(I).Description);
         return Result.ToArray();
     }
+    public static void Select(object Dte, string Path) {
+        var D = (DTE2)Dte;
+        D.Windows.Item("{3AE79031-E1BC-11D0-8F78-00A0C9110057}").Activate();
+        D.ToolWindows.SolutionExplorer.GetItem(Path).Select(EnvDTE.vsUISelectionType.vsUISelectionTypeSelect);
+    }
+    public static void Option(object Dte, string Name, object Value) { ((DTE2)Dte).get_Properties("FASTBuild", "General").Item(Name).Value = Value; }
+    public static void StartWith(object Dte, string Project) { ((DTE2)Dte).Solution.SolutionBuild.StartupProjects = Project; }
     public static void Open(object Dte, int Number) { ((DTE2)Dte).ToolWindows.ErrorList.ErrorItems.Item(Number).Navigate(); }
 }
 '@
@@ -149,21 +156,20 @@ try {
 
     "== one project"
     Clear-Panes
-    T { $dte.Windows.Item('{3AE79031-E1BC-11D0-8F78-00A0C9110057}').Activate() }
-    T { $dte.ToolWindows.SolutionExplorer.GetItem('small\app').Select(1) }
+    T { [Ide]::Select($dte, 'small\app') }
     Run 'FASTBuild.BuildProject'; Finish
     Check 'it builds' $result 'FASTBuild is done'
     Check 'and names the project' ((Pane 'FASTBuild') -match 'Building app, Release\|x64') $true
 
     "== FASTBuild before Visual Studio's own commands"
-    T { $dte.Properties('FASTBuild', 'General').Item('BeforeVisualStudio').Value = $true }
+    T { [Ide]::Option($dte, 'BeforeVisualStudio', $true) }
     Add-Content other.cc '// edited'
     Clear-Panes; Run 'Build.BuildSolution'; Finish
     Check 'Build Solution' $result 'FASTBuild is done'
     "      $(Summary)"
     Check 'and Visual Studio after it' ((Summary) -match '0 succeeded, 0 failed, 2 up-to-date') $true
     Add-Content other.cc '// edited again'
-    T { $dte.Solution.SolutionBuild.StartupProjects = 'app.vcxproj' }
+    T { [Ide]::StartWith($dte, 'app.vcxproj') }
     Clear-Panes; Run 'Debug.Start'; Finish
     Check 'F5' $result 'FASTBuild is done'
     Check 'the program started' (Until 60 { (Pane 'Debug') -match 'app\.exe.*exited with code 0' }) $true
