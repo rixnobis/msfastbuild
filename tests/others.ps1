@@ -52,7 +52,7 @@ if ($left) { Written 'msbuild-again' { & $msbuild $Solution /m /nologo /nr:false
 $always = @($new | ForEach-Object FullName)
 $more = @($left | Where-Object { $_ -notin $always })
 if ($more) { Fail "MSBuild built $($more.Count) more"; $more | Select-Object -First 20 | ForEach-Object { "      $_" } }
-if ($Compare) { robocopy . "$Logs\ours" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null; & "$PSScriptRoot\tlogs.ps1" -Want "$Logs\reference" -Have "$Logs\ours" }
+if ($Compare) { robocopy . "$Logs\ours" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null; & "$PSScriptRoot\tlogs.ps1" -Want "$Logs\reference" -Have "$Logs\ours"; if ($LASTEXITCODE) { $script:failed++ } }
 Written 'devenv' { & $devenv $Solution /build "$Config|$Platform" }
 $left = @($new | ForEach-Object FullName); $first = Show 'devenv' 'up-to-date'; $first
 if ($left) {

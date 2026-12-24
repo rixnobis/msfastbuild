@@ -259,12 +259,19 @@ static class Program
 			string Found = new[] { Name }.Concat(LibDirs.Select(d => Path.Combine(d, Name))).FirstOrDefault(File.Exists);
 			if (Found != null || Name == Arg) Inputs.Add(Path.GetFullPath(Found ?? Name));
 		}
-		// Sources can name libraries too: #pragma comment(lib, "x.lib").
-		var OwnDirs = Args.Where(a => IsOption(a, "LIBPATH:")).Select(a => a.Substring(9).Trim('"')).Concat(new[] { "" }).ToList();
-		foreach (string Name in Inputs.Where(File.Exists).ToList().SelectMany(Directives.Libraries).Distinct(NoCase))
+		// Sources can name libraries too: #pragma comment(lib, "x.lib"). So can what is in those libraries.
+		bool Links = !Path.GetFileNameWithoutExtension(Self).ToLowerInvariant().Contains("lib");
+		if (Links && !Args.Any(a => NoCase.Equals(a.TrimStart('/', '-'), "NODEFAULTLIB")))
 		{
-			string Found = OwnDirs.Select(d => Path.Combine(d, Name)).FirstOrDefault(File.Exists);
-			if (Found != null) Inputs.Add(Path.GetFullPath(Found));
+			var Known = new HashSet<string>(Args.Where(a => IsOption(a, "NODEFAULTLIB:")).Select(a => a.Substring(14).Trim('"')).Select(l => Path.HasExtension(l) ? l : l + ".lib"), NoCase);
+			var Read = new HashSet<string>(NoCase);
+			for (int I = 0; I < Inputs.Count; I++)
+				if (Read.Add(Inputs[I]) && File.Exists(Inputs[I]))
+					foreach (string Name in Directives.Libraries(Inputs[I]).Where(Known.Add))
+					{
+						string Found = new[] { "" }.Concat(LibDirs).Select(d => Path.Combine(d, Name)).FirstOrDefault(File.Exists);
+						if (Found != null) Inputs.Add(Path.GetFullPath(Found));
+					}
 		}
 		Inputs = Inputs.Distinct(NoCase).ToList();
 		string Call;
