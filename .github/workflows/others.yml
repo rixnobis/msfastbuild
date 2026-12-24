@@ -39,6 +39,7 @@ jobs:
           - { name: dolphin, repo: dolphin-emu/dolphin, solution: build/*.sln*, cmake: -A x64 }
           - { name: translucenttb, repo: TranslucentTB/TranslucentTB, solution: TranslucentTB.slnx }
           - { name: cataclysm, repo: CleverRaven/Cataclysm-DDA, solution: msvc-full-features/Cataclysm-vcpkg-static.sln }
+          - { name: terminal, repo: microsoft/terminal, solution: OpenConsole.slnx }
     name: ${{ matrix.name }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 240
@@ -69,6 +70,7 @@ jobs:
           # Some examples in imgui still ask for the Windows 8.1 SDK and for Visual Studio 2017.
           if ('${{ matrix.name }}' -eq 'imgui') { Get-ChildItem *.vcxproj -Recurse | ForEach-Object { ((Get-Content $_ -Raw).Replace('>8.1<', '>10.0<') -replace 'v14[01]<', 'v143<') | Set-Content $_ -NoNewline } }
           if ('${{ matrix.name }}' -in 'cataclysm', 'translucenttb') { & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" integrate install }
+          if ('${{ matrix.name }}' -eq 'terminal') { nuget restore OpenConsole.slnx -Verbosity quiet; nuget restore dep\nuget\packages.config -PackagesDirectory packages -Verbosity quiet }
           if ('${{ matrix.cmake }}') {
             cmake -S . -B build -G "Visual Studio 18 2026" ${{ matrix.cmake }}
             if ($LASTEXITCODE) { exit 1 }
