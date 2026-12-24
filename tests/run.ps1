@@ -90,6 +90,19 @@ foreach ($project in 'app2', 'asm') {
     }
 }
 
+"== cache"
+$solution = 'small'; $config = 'Release'
+Fresh $solution 'small-cache'
+$env:FASTBUILD_CACHE_PATH = "$Work\cache"
+$flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-z', '-a-cache -summary'
+$first = Written 'first' { & $Tool @flags }
+& $devenv small.sln /clean "Release|x64" | Out-Null
+Check 'everything is gone' @(Get-ChildItem x64 -Recurse -Include *.obj, *.exe).Count 0
+Check 'and made again' (Written 'again' { & $Tool @flags }) $first
+Check 'the objects from the cache' (Select-String 'Hits\s*:\s*(\d+)' again.log | Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }) 4
+Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+Remove-Item Env:FASTBUILD_CACHE_PATH
+
 # A build that is stopped in the middle, the way the extension does it.
 $slow = 24
 foreach ($mode in 'slow.bff', 'slow.ninja') {
