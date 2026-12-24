@@ -152,6 +152,10 @@ namespace msfastbuild
 			public Project Proj;
 			public List<MSFBProject> Dependents = new List<MSFBProject>();
 			public List<MSFBProject> Dependencies = new List<MSFBProject>();
+			public List<MSFBProject> References = new List<MSFBProject>(); // Every project it needs first, linked or not.
+			public string MissingReference;
+			public Part Part = Part.All;
+			public string Reason; // Why Part is not All, null when there is nothing to build either.
 			public string AdditionalLinkInputs = "";
 			public string NodePrefix = "";
 			public string OutputNode = "";
@@ -169,6 +173,7 @@ namespace msfastbuild
 			}
 
 			List <string> ProjectsToBuild = new List<string>();
+			var SolutionReferences = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 			if (!string.IsNullOrEmpty(CommandLineOptions.Solution) && File.Exists(CommandLineOptions.Solution))
 			{
 				try
@@ -182,6 +187,8 @@ namespace msfastbuild
 						ProjectConfigurationInSolution pc;
 						if (p.ProjectConfigurations.TryGetValue(SolutionConfig, out pc))
 							SolutionConfigMap[Path.GetFullPath(p.AbsolutePath)] = pc;
+						SolutionReferences[Path.GetFullPath(p.AbsolutePath)] = p.Dependencies.Where(Sln.ProjectsByGuid.ContainsKey)
+							.Select(d => Path.GetFullPath(Sln.ProjectsByGuid[d].AbsolutePath)).ToList();
 					}
 					if (string.IsNullOrEmpty(CommandLineOptions.Project))
 					{
@@ -211,13 +218,24 @@ namespace msfastbuild
 			}
 
 			List<MSFBProject> EvaluatedProjects = new List<MSFBProject>();
+			List<string> Unread = new List<string>();
 
 			for (int i=0; i < ProjectsToBuild.Count; ++i)
 			{
-				EvaluateProjectReferences(ProjectsToBuild[i], EvaluatedProjects, null);
+				if (EvaluateProjectReferences(ProjectsToBuild[i], EvaluatedProjects) == null)
+					Unread.Add(Path.GetFileName(ProjectsToBuild[i]));
+			}
+			foreach (var project in EvaluatedProjects)
+			{
+				List<string> Needed;
+				if (SolutionReferences.TryGetValue(project.Proj.FullPath, out Needed))
+					project.References.AddRange(EvaluatedProjects.Where(p => p != project && !project.References.Contains(p) && Needed.Contains(p.Proj.FullPath, StringComparer.OrdinalIgnoreCase)));
 			}
 
 			bool OneBff = !string.IsNullOrEmpty(CommandLineOptions.OneBff);
+			// Only -t runs MSBuild afterwards. Without it, a project FASTBuild can't build is an error.
+			bool CanLeave = OneBff && CommandLineOptions.Track;
+			Scope.Decide(EvaluatedProjects);
 			for (int i = 0; i < EvaluatedProjects.Count; ++i)
 			{
 				EvaluatedProjects[i].NodePrefix = OneBff ? string.Format("p{0}_", i) : "";
@@ -232,9 +250,23 @@ namespace msfastbuild
 
 			int ProjectsBuilt = 0;
 			int Failures = 0;
+			foreach (string Name in Unread)
+				Console.WriteLine("Failed to load " + Name + (CanLeave ? ", left to MSBuild." : "."));
+			if (!CanLeave)
+				Failures += Unread.Count;
 			foreach(MSFBProject project in EvaluatedProjects)
 			{
+				if (project.Part == Part.None && project.Reason == null)
+					continue;
+				if (project.Part != Part.All && !CanLeave)
+				{
+					Console.WriteLine("Failed to generate " + Scope.NameOf(project) + ": " + project.Reason + ". With -o and -t, MSBuild builds it.");
+					Failures++;
+					continue;
+				}
 				CurrentProject = project;
+				if (!string.Equals(Path.GetExtension(project.Proj.FullPath), ".vcxproj", StringComparison.OrdinalIgnoreCase))
+					continue;
 				Track.Projects.Add(project.Proj.DirectoryPath + "\t" + ProjectDirRooted(project.Proj, project.Proj.GetPropertyValue("TLogLocation")));
 				string VCTargetsPath = CurrentProject.Proj.GetPropertyValue("VCTargetsPath");
 				if(string.IsNullOrEmpty(VCTargetsPath))
@@ -256,6 +288,10 @@ namespace msfastbuild
 				}
 
 				CPPTasksAssembly = Assembly.LoadFrom(BuildDllPath);
+				if (CanLeave)
+					FindTools(CurrentProject.Proj);
+				if (project.Part == Part.None)
+					continue;
 				string Config = CurrentProject.Proj.GetPropertyValue("Configuration");
 				string Platform = CurrentProject.Proj.GetPropertyValue("Platform");
 				BFFOutputFilePath = Path.GetDirectoryName(CurrentProject.Proj.FullPath) + "\\" + Path.GetFileName(CurrentProject.Proj.FullPath) + "_" + Config.Replace(" ", "") + "_" + Platform.Replace(" ", "") + ".bff";
@@ -266,6 +302,12 @@ namespace msfastbuild
 				}
 				catch (Exception e)
 				{
+					CurrentProject.OutputNode = "";
+					if (CanLeave)
+					{
+						Scope.GiveUp(CurrentProject, e.Message, EvaluatedProjects);
+						continue;
+					}
 					Console.WriteLine("Failed to generate " + Path.GetFileName(CurrentProject.Proj.FullPath) + ": " + e);
 					Failures++;
 					continue;
@@ -291,8 +333,19 @@ namespace msfastbuild
 			if (OneBff)
 			{
 				BFFOutputFilePath = Path.GetFullPath(CommandLineOptions.OneBff);
+				if (CanLeave)
+					foreach (var project in EvaluatedProjects.Where(p => p.Reason != null))
+						Console.WriteLine((project.Part == Part.Objects ? "MSBuild links " : "MSBuild builds ") + Scope.NameOf(project) + ": " + project.Reason);
+				var First = EvaluatedProjects.FirstOrDefault(p => !string.IsNullOrEmpty(p.OutputNode));
+				if (First == null)
+				{
+					Console.WriteLine("There is nothing for FASTBuild to build.");
+					if (Failures > 0 || !CanLeave || CommandLineOptions.GenerateOnly)
+						return Failures == 0 ? 0 : 1;
+					return Track.RunMSBuild(null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+				}
 				StringBuilder Header = new StringBuilder();
-				Header.Append(SettingsBlock(EvaluatedProjects.First().Proj));
+				Header.Append(SettingsBlock(First.Proj));
 				foreach (var c in CompilerNodes)
 					Header.Append(c.Value);
 				Header.Append(MkdirsNode(BFFOutputFilePath));
@@ -306,13 +359,13 @@ namespace msfastbuild
 					Bff = DriveMap.ToDrive(Bff, Esc);
 				}
 				File.WriteAllText(BFFOutputFilePath, Bff);
-				Console.WriteLine("Wrote " + BFFOutputFilePath + " for " + (EvaluatedProjects.Count - Failures) + "/" + EvaluatedProjects.Count + " projects.");
+				Console.WriteLine("Wrote " + BFFOutputFilePath + " for " + EvaluatedProjects.Count(p => !string.IsNullOrEmpty(p.OutputNode)) + "/" + EvaluatedProjects.Count + " projects.");
 				if (!CommandLineOptions.GenerateOnly && Failures == 0)
 				{
 					if (!ExecuteBffFile(BFFOutputFilePath, BFFOutputFilePath))
 						return 1;
 					if (CommandLineOptions.Track)
-						return Track.Run(CommandLineOptions.FBPath, BFFOutputFilePath, Program.MSBuildPath, string.IsNullOrEmpty(SolutionPath) ? Path.GetFullPath(CommandLineOptions.Project) : SolutionPath, CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+						return Track.Run(CommandLineOptions.FBPath, BFFOutputFilePath, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 					return 0;
 				}
 				return Failures == 0 ? 0 : 1;
@@ -322,7 +375,13 @@ namespace msfastbuild
 			return Failures == 0 ? 0 : 1;
 		}
 
-		static public void EvaluateProjectReferences(string ProjectPath, List<MSFBProject> evaluatedProjects, MSFBProject dependent)
+		static string TrackTarget()
+		{
+			return string.IsNullOrEmpty(SolutionPath) ? Path.GetFullPath(CommandLineOptions.Project) : SolutionPath;
+		}
+
+		// Adds the project after everything it refers to. Null when it can't be loaded.
+		static public MSFBProject EvaluateProjectReferences(string ProjectPath, List<MSFBProject> evaluatedProjects)
 		{
 			if (!string.IsNullOrEmpty(ProjectPath) && File.Exists(ProjectPath))
 			{
@@ -330,12 +389,7 @@ namespace msfastbuild
 				{
 					string FullPath = Path.GetFullPath(ProjectPath);
 					MSFBProject newProj = evaluatedProjects.Find(elem => string.Equals(elem.Proj.FullPath, FullPath, StringComparison.OrdinalIgnoreCase));
-					if (newProj != null)
-					{
-						if (dependent != null)
-							newProj.Dependents.Add(dependent);
-					}
-					else
+					if (newProj == null)
 					{
 						var Globals = new Dictionary<string, string>();
 						ProjectConfigurationInSolution pc;
@@ -364,28 +418,30 @@ namespace msfastbuild
 						if (proj != null)
 						{
 							newProj.Proj = proj;
-							if (dependent != null)
-							{
-								newProj.Dependents.Add(dependent);
-							}
 							var ProjectReferences = proj.Items.Where(elem => elem.ItemType == "ProjectReference");
 							foreach (var ProjRef in ProjectReferences)
 							{
-								if (ProjRef.GetMetadataValue("ReferenceOutputAssembly") == "true" || ProjRef.GetMetadataValue("LinkLibraryDependencies") == "true")
+								MSFBProject Referred = EvaluateProjectReferences(Path.Combine(Path.GetDirectoryName(proj.FullPath), ProjRef.EvaluatedInclude), evaluatedProjects);
+								if (Referred == null)
 								{
-									EvaluateProjectReferences(Path.Combine(Path.GetDirectoryName(proj.FullPath), ProjRef.EvaluatedInclude), evaluatedProjects, newProj);
+									newProj.MissingReference = ProjRef.EvaluatedInclude;
+									continue;
 								}
+								newProj.References.Add(Referred);
+								if (ProjRef.GetMetadataValue("ReferenceOutputAssembly") == "true" || ProjRef.GetMetadataValue("LinkLibraryDependencies") == "true")
+									Referred.Dependents.Add(newProj);
 							}
 							evaluatedProjects.Add(newProj);
 						}
 					}
+					return newProj;
 				}
 				catch (Exception e)
 				{
 					Console.WriteLine("Exception loading project " + ProjectPath + " exception " + e.Message);
-					return;
 				}
 			}
+			return null;
 		}
 
 		static public bool ExecuteBffFile(string ProjectPath, string BffPath)
@@ -561,6 +617,23 @@ namespace msfastbuild
 			return Found;
 		}
 
+		// MSBuild is told to look for all four tools in fbtrack's directory, so the real ones have to be known
+		// also when only MSBuild runs them.
+		static void FindTools(Project P)
+		{
+			foreach (var Tool in new[] { new[] { "CL", "cl.exe" }, new[] { "Link", "link.exe" }, new[] { "Lib", "lib.exe" }, new[] { "RC", "rc.exe" } })
+			{
+				try
+				{
+					ToolExecutable(P, Tool[0], Tool[1]);
+				}
+				catch (Exception e)
+				{
+					Console.WriteLine(e.Message);
+				}
+			}
+		}
+
 		static string CompilerNode(string Exe, bool IsRc, Project P)
 		{
 			string Name;
@@ -717,14 +790,6 @@ namespace msfastbuild
 				}
 			}
 
-			foreach (string Unsupported in new[] { "CustomBuild", "MASM", "NASM", "MARMASM" })
-			{
-				if (ActiveProject.GetItems(Unsupported).Any(i => i.GetMetadataValue("ExcludedFromBuild") != "true"))
-					throw new Exception(Unsupported + " items are not supported");
-			}
-			if (!string.IsNullOrEmpty(ActiveProject.GetPropertyValue("CustomBuildStep")) || ActiveProject.ItemDefinitions.ContainsKey("CustomBuildStep") && !string.IsNullOrEmpty(ActiveProject.ItemDefinitions["CustomBuildStep"].GetMetadataValue("Command")))
-				throw new Exception("CustomBuildStep is not supported");
-
 			string CompilerOptions = "";
 
 			List<ObjectListNode> ObjectLists = new List<ObjectListNode>();
@@ -818,6 +883,16 @@ namespace msfastbuild
 
 			List<string> CompileActions = Enumerable.Range(0, ActionNumber).Select(x => string.Format("'{0}action_{1}'", N, x)).ToList();
 			CurrentProject.OutputNode = "";
+
+			if (CurrentProject.Part == Part.Objects)
+			{
+				if (HasCompileActions)
+				{
+					CurrentProject.OutputNode = N + "objects";
+					OutputString.AppendFormat("Alias('{0}')\n{{\n\t.Targets = {{ {1} }}\n}}\n\n", CurrentProject.OutputNode, string.Join(",", CompileActions));
+				}
+				return OutputString.ToString();
+			}
 
 			if (BuildOutput == BuildType.Application || BuildOutput == BuildType.DynamicLib)
 			{

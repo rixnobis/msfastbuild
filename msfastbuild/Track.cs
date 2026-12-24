@@ -24,30 +24,47 @@ namespace msfastbuild
 			int Count = WriteManifest(FBuild, BffPath, Manifest);
 			if (Count < 0)
 				return false;
-
-			string Here = AppDomain.CurrentDomain.BaseDirectory;
-			string Stub = Path.Combine(Here, "fbtrack.exe");
-			if (!File.Exists(Stub))
-			{
-				Console.WriteLine("fbtrack.exe is missing beside msfastbuild.exe.");
-				return false;
-			}
-			string ToolDir = Path.Combine(Here, "fbtrack");
-			Directory.CreateDirectory(ToolDir);
-			foreach (string Tool in Tools.Keys)
-				File.Copy(Stub, Path.Combine(ToolDir, Tool), true);
-
 			Console.WriteLine("Tracking " + Count + " objects through MSBuild");
-			var Info = new ProcessStartInfo(MSBuild, "\"" + Target + "\" /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\""
-				+ string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + ToolDir + "\""))
-				+ " /p:CLDeleteOutputOnExecute=false"); // Or MSBuild deletes the object of every single-source call first.
+			return RunMSBuild(Manifest, MSBuild, Target, Config, Platform);
+		}
+
+		// With a manifest, fbtrack stands in for the tools. Without one, this is a plain build.
+		public static bool RunMSBuild(string Manifest, string MSBuild, string Target, string Config, string Platform)
+		{
+			string Arguments = "\"" + Target + "\" /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
+			if (Manifest != null)
+			{
+				string ToolDir = CopyStub();
+				if (ToolDir == null)
+					return false;
+				Arguments += string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + ToolDir + "\""))
+					+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
+			}
+			var Info = new ProcessStartInfo(MSBuild, Arguments);
 			Info.UseShellExecute = false;
-			Info.EnvironmentVariables["MSFB_MANIFEST"] = Manifest;
+			if (Manifest != null)
+				Info.EnvironmentVariables["MSFB_MANIFEST"] = Manifest;
 			using (Process P = Process.Start(Info))
 			{
 				P.WaitForExit();
 				return P.ExitCode == 0;
 			}
+		}
+
+		static string CopyStub()
+		{
+			string Here = AppDomain.CurrentDomain.BaseDirectory;
+			string Stub = Path.Combine(Here, "fbtrack.exe");
+			if (!File.Exists(Stub))
+			{
+				Console.WriteLine("fbtrack.exe is missing beside msfastbuild.exe.");
+				return null;
+			}
+			string ToolDir = Path.Combine(Here, "fbtrack");
+			Directory.CreateDirectory(ToolDir);
+			foreach (string Tool in Tools.Keys)
+				File.Copy(Stub, Path.Combine(ToolDir, Tool), true);
+			return ToolDir;
 		}
 
 		// `FBuild -showdeps` prints the dependency database as a tree, two spaces per level:

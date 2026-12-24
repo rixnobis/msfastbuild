@@ -20,7 +20,8 @@ This fork drives the MSBuild and CPPTasks of the newest installed Visual Studio 
 - `-z` compiles with `/Z7` instead of `/Zi`, which FASTBuild needs to cache an object.
 - `-d R` (with `-o` and `-z`) builds the checkout under drive letter R, mapped with `subst`. FASTBuild's cache only hits where all paths are the same; this makes them the same in every folder and on every machine. The mapping stays, as the debug information names it.
 - `-v 18` picks a Visual Studio major version. The VSIX is gone.
-- Custom build items and MASM/NASM items are reported as unsupported. Targets that NuGet packages add (copying DLLs next to the executable, for instance) are not run.
+- With `-o` and `-t`, whatever FASTBuild can't build is left to MSBuild, which runs after it. A project with a custom build step (or MIDL, C++ modules, C++/CLI) goes to MSBuild whole, and so does everything that depends on one that may generate headers. With assembler files or a pre-link event, FASTBuild still compiles the C++ and MSBuild links. The output names each such project and the reason. CMake's own step for running CMake again doesn't count. Without `-t` such a project is an error.
+- Targets that NuGet packages add (copying DLLs next to the executable, for instance) are not run.
 
 ## Setup
 
@@ -66,12 +67,11 @@ To select only one project in the solution and provide different FASTBuild argum
 Some of these may be addressed as time goes by:
 
 - You need Visual Studio 2015 R3 installed, even if you're building against the 2013 tools. Things requiring 2012 tools do not build correctly. They could build without a huge amount of work, it just hasn't been done.
-- Pre-link build events are not supported: I don't see a good way to inject it into the BFF without modifying FASTBuild.
+- Pre-link build events need `-t` (MSBuild runs them and links): I don't see a good way to inject it into the BFF without modifying FASTBuild.
 - The "Use Library Dependency Inputs" option for project dependencies is not supported. For the most part everything will still build, but /INCREMENTAL linking will not be as effective if you are changing the libraries frequently.
 - The AssemblerListingLocation option for compiling is not supported, remote builders complain.
 - The DesigntimePreprocessorDefinitions option for resource compiling is not supported.
 - ProfileGuidedDatabase linking option is not supported as it was parsing strangely, and I think may require checking the global solution settings.
-- Completely ignores MIDL.
 - There's a lot of weird vcxproj/solutions doing weird things I'm not handling correctly.
 
 ## Buildable projects
