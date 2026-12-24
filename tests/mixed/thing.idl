@@ -1,0 +1,2 @@
+import "unknwn.idl";
+[object, uuid(8D0F6A10-3333-4A5B-9C11-0000000000AA)] interface IThing : IUnknown { HRESULT Do([in] int a); };

@@ -31,6 +31,7 @@ function VisualStudio($log) { Written $log { & $devenv "$solution.sln" /build "$
 $cases = @(
     @{ solution = 'small'; config = 'Release'; run = 'x64\Release\app.exe'; prints = '7'; edits = 'only a.h', 'other.cc', 'common.h' }
     @{ solution = 'small'; config = 'Release'; clang = 'app.vcxproj'; run = 'x64\Release\app.exe'; prints = '7'; edits = 'only a.h', 'other.cc', 'common.h' }
+    @{ solution = 'mixed'; config = 'Release'; run = 'x64\Release\modules.exe', 'x64\Release\managed.exe', 'x64\Release\idl.exe'; prints = '12 1 managed 2 idl 8d0f6a10'; edits = 'shapes.ixx', 'modules.cc', 'plain2.cc', 'managed.cc', 'thing.idl' }
     @{ solution = 'hard'; config = 'Release'; run = 'out\Release\copied.exe', 'out\Release\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'inpch.h', 'sub\same.cc', 'dll.cc', 'add.asm', 'plain.c' }
     @{ solution = 'hard'; config = 'Debug'; run = 'out\Debug\copied.exe', 'out\Debug\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'sub\same.cc' }
 )
