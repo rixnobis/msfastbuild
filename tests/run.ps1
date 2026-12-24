@@ -114,6 +114,8 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     # The library is only named in the source, an option comes from the environment, and a header is found through a relative "include directory".
     (Get-Content app.vcxproj -Raw).Replace('</Project></ProjectReference>', '</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>').Replace('<Link>', '<Link><AdditionalLibraryDirectories>$(OutDir)</AdditionalLibraryDirectories>').Replace('NDEBUG;', 'NDEBUG;$(MSFB_TEST);').Replace('<OutDir>', '<IncludePath>more;$(IncludePath)</IncludePath><OutDir>') | Set-Content app.vcxproj -NoNewline
     Add-Content main.cc '#pragma comment(lib, "biglibraryname1234")'
+    # With /GL the name of the library is somewhere else in the object.
+    if ($mode -like '*.ninja') { (Get-Content app.vcxproj -Raw).Replace('<MultiProcessorCompilation>', '<WholeProgramOptimization>true</WholeProgramOptimization><MultiProcessorCompilation>') | Set-Content app.vcxproj -NoNewline }
     $null = mkdir more; Set-Content more\inmore.h '// found'
     Set-Content other.cc "#include <inmore.h>`n#ifndef O`n#define O 4`n#endif`nint o() { return O; }"
     Set-Content app.h '// nothing'; Set-Content app.rc "#include `"app.h`"`r`n1 RCDATA { `"hello`" }"

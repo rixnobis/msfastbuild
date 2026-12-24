@@ -73,7 +73,7 @@ function Report($title, $lines, $most = $Most) {
     }
 }
 "MSBuild: $($want_.Count) entries; msfastbuild: $($have_.Count)"
-$installed = "`t(" + (("$env:ProgramFiles\", "${env:ProgramFiles(x86)}\" | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')[^\t]*$'
+$installed = "`t(" + (("$env:ProgramFiles\", "${env:ProgramFiles(x86)}\" | ForEach-Object { [regex]::Escape($_) }) -join '|') + '|[^\t]*\\packages\\microsoft\.windows\.sdk)[^\t]*$'
 $less = [Tlogs]::Missing($want_, $have_)
 $own = @($less -notmatch $installed)
 Report 'known to MSBuild only' $own

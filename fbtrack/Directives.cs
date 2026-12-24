@@ -10,6 +10,8 @@ static class Directives
 {
 	static readonly Regex DefaultLib = new Regex("[/-]DEFAULTLIB:(\"[^\"]+\"|\\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+	static readonly Regex Named = new Regex("\x04([^\\x00-\\x1f<>|*?\"\x7f]{1,259})\\x00", RegexOptions.CultureInvariant);
+
 	// From an object, or from every object of a library.
 	public static IEnumerable<string> Libraries(string Name)
 	{
@@ -52,7 +54,12 @@ static class Directives
 		long Sections = BitConverter.ToUInt16(Head, 2), Table = 20 + BitConverter.ToUInt16(Head, 16);
 		if (BitConverter.ToUInt16(Head, 0) == 0 && Sections == 0xFFFF) // Not a plain object.
 		{
-			if (BitConverter.ToUInt16(Head, 4) < 2) return; // An import, or made with /GL and unreadable.
+			if (BitConverter.ToUInt16(Head, 4) == 1 && BitConverter.ToUInt32(Head, 12) == 0x0CB3FE38) // Made with /GL.
+			{
+				FromObject(S, At + 32, Size - 32, Found);
+				return;
+			}
+			if (BitConverter.ToUInt16(Head, 4) < 2) return; // An import.
 			Sections = BitConverter.ToUInt32(Head, 44); // Made with /bigobj.
 			Table = 56;
 		}
@@ -60,9 +67,18 @@ static class Directives
 		byte[] All = Bytes(S, At + Table, (int)Sections * 40);
 		for (int I = 0; I < All.Length; I += 40)
 		{
-			if (Encoding.ASCII.GetString(All, I, 8) != ".drectve") continue;
+			string Section = Encoding.ASCII.GetString(All, I, 8);
+			if (Section != ".drectve" && Section != ".cil$gl\0") continue;
 			long Length = BitConverter.ToUInt32(All, I + 16), Data = BitConverter.ToUInt32(All, I + 20);
 			if (Length > 1 << 20 || Data + Length > Size) continue;
+			if (Section[1] == 'c')
+			{
+				// Nobody says what the compiler writes here for the linker's compiler. #pragma comment(lib) is a 4 and the name. Something
+				// else that looks the same does no harm: only names of libraries that exist count.
+				foreach (Match M in Named.Matches(Encoding.GetEncoding(28591).GetString(Bytes(S, At + Data, (int)Length))))
+					Found.Add(M.Groups[1].Value);
+				continue;
+			}
 			foreach (Match M in DefaultLib.Matches(Encoding.UTF8.GetString(Bytes(S, At + Data, (int)Length))))
 				Found.Add(M.Groups[1].Value.Trim('"'));
 		}
