@@ -10,6 +10,10 @@ on:
       mode:
         description: 'fastbuild or ninja'
         default: 'fastbuild'
+      compare:
+        description: 'Build with MSBuild alone first and compare the tracking files'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +36,9 @@ jobs:
           - { name: arm64, repo: libsdl-org/SDL, solution: build/*.sln*, platform: ARM64, cmake: -A ARM64 -DSDL_TESTS=ON }
           - { name: llama, repo: ggml-org/llama.cpp, solution: build/*.sln*, cmake: -A x64 }
           - { name: clangcl, repo: libsdl-org/SDL, solution: build/*.sln*, cmake: -A x64 -T ClangCL -DSDL_TESTS=ON }
+          - { name: dolphin, repo: dolphin-emu/dolphin, solution: build/*.sln*, cmake: -A x64 }
+          - { name: translucenttb, repo: TranslucentTB/TranslucentTB, solution: TranslucentTB.slnx }
+          - { name: cataclysm, repo: CleverRaven/Cataclysm-DDA, solution: msvc-full-features/Cataclysm-vcpkg-static.sln }
     name: ${{ matrix.name }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 240
@@ -61,6 +68,7 @@ jobs:
           git log -1 --format='%h %s'
           # Some examples in imgui still ask for the Windows 8.1 SDK and for Visual Studio 2017.
           if ('${{ matrix.name }}' -eq 'imgui') { Get-ChildItem *.vcxproj -Recurse | ForEach-Object { ((Get-Content $_ -Raw).Replace('>8.1<', '>10.0<') -replace 'v14[01]<', 'v143<') | Set-Content $_ -NoNewline } }
+          if ('${{ matrix.name }}' -in 'cataclysm', 'translucenttb') { & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" integrate install }
           if ('${{ matrix.cmake }}') {
             cmake -S . -B build -G "Visual Studio 18 2026" ${{ matrix.cmake }}
             if ($LASTEXITCODE) { exit 1 }
@@ -74,7 +82,7 @@ jobs:
         if: steps.choose.outputs.go
         shell: pwsh
         working-directory: other
-        run: ..\msfastbuild\tests\others.ps1 -Tool ..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\fastbuild\FBuild.exe)" -Solution "$(Resolve-Path -Relative ${{ matrix.solution }} | Select-Object -First 1)" -Config '${{ matrix.config || 'Release' }}' -Platform '${{ matrix.platform || 'x64' }}' -Mode '${{ inputs.mode }}' -Logs "$env:RUNNER_TEMP\others-logs"
+        run: ..\msfastbuild\tests\others.ps1 -Tool ..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\fastbuild\FBuild.exe)" -Solution "$(Resolve-Path -Relative ${{ matrix.solution }} | Select-Object -First 1)" -Config '${{ matrix.config || 'Release' }}' -Platform '${{ matrix.platform || 'x64' }}' -Mode '${{ inputs.mode }}' -Logs "$env:RUNNER_TEMP\others-logs" -Compare:$${{ inputs.compare }}
       - uses: actions/upload-artifact@v4
         if: always() && steps.choose.outputs.go
         with:

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'fastbuild, -z, ninja, or: extension, for a build in Visual Studio'
+        description: 'fastbuild, -z, ninja, or: extension, for a build in Visual Studio, or: speed, for both in turns (furnace only)'
         default: 'fastbuild'
       only:
         description: 'redux, furnace or both'
@@ -31,13 +31,13 @@ jobs:
           dotnet build -c Release msfastbuild\msfastbuild
           Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile fastbuild.zip
           Expand-Archive fastbuild.zip fastbuild
-          if ('${{ inputs.mode }}' -eq 'extension') {
+          if ('${{ inputs.mode }}' -in 'extension', 'speed') {
             $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
             & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" msfastbuild\extension\extension.csproj /restore /nologo /v:m /p:Configuration=Release "/p:FBuildDir=$pwd\fastbuild"
             if ($LASTEXITCODE) { exit 1 }
           }
       - name: PCSX-Redux
-        if: matrix.name == 'redux' && inputs.only != 'furnace'
+        if: matrix.name == 'redux' && inputs.only != 'furnace' && inputs.mode != 'speed'
         shell: pwsh
         run: |
           git -c core.longpaths=true clone -q --recursive --jobs 8 https://github.com/pcsx-redux/pcsx-redux.git large
@@ -59,7 +59,12 @@ jobs:
           cd build
           Get-ChildItem *.sln*
           if ('${{ inputs.mode }}' -eq 'extension') { "SOLUTION=$(Get-ChildItem *.sln* | Select-Object -First 1)`nEDIT=$(Resolve-Path ..\src\main.cpp)`nWANT=^Build: [01] succeeded, 0 failed, 2[23] up-to-date" >> $env:GITHUB_ENV; exit 0 }
+          if ('${{ inputs.mode }}' -eq 'speed') { "SPEED=$(Get-ChildItem *.sln* | Select-Object -First 1)" >> $env:GITHUB_ENV; exit 0 }
           & ..\..\msfastbuild\tests\large.ps1 -Tool ..\..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\..\fastbuild\FBuild.exe)" -Solution "$(Get-ChildItem *.sln* | Select-Object -First 1)" -Mode '${{ inputs.mode }}' -Edit ..\src\main.cpp
+      - name: Alone and in Visual Studio, in turns
+        if: env.SPEED
+        shell: powershell
+        run: msfastbuild\tests\speed.ps1 -Vsix "$pwd\msfastbuild\extension\bin\Release\net48\msfastbuild.vsix" -Tool "$pwd\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe" -FBuild "$pwd\fastbuild\FBuild.exe" -Solution "$env:SPEED" -Work "$env:RUNNER_TEMP\large-logs"
       - name: In Visual Studio
         if: env.SOLUTION
         shell: powershell

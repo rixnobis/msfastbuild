@@ -1,6 +1,7 @@
 # Builds a solution of somebody else with msfastbuild, in a fresh checkout. MSBuild and Visual Studio must have nothing left to do.
-# others.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe -Solution FILE [-Config NAME] [-Platform NAME] [-Mode ninja] [-Logs DIR]
-param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [Parameter(Mandatory)][string]$Solution, [string]$Config = 'Release', [string]$Platform = 'x64', [string]$Mode, [string]$Logs = "$env:TEMP\others-logs")
+# others.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe -Solution FILE [-Config NAME] [-Platform NAME] [-Mode ninja] [-Logs DIR] [-Compare]
+# -Compare: MSBuild builds it alone first, and what the tracking files say afterwards must be the same.
+param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [Parameter(Mandatory)][string]$Solution, [string]$Config = 'Release', [string]$Platform = 'x64', [string]$Mode, [string]$Logs = "$env:TEMP\others-logs", [switch]$Compare)
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
 $msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
 $devenv = "$vs\Common7\IDE\devenv.com"
@@ -26,6 +27,15 @@ function Show($log, $pattern, $most = 25) {
 
 $ext = if ($Mode -match 'ninja') { 'ninja' } else { 'bff' }
 $flags = '-s', $Solution, '-c', $Config, '-f', $Platform, '-o', "msfastbuild-test\build.$ext", '-b', $FBuild
+if ($Compare) {
+    # In the same directory, as the names are in the tracking files; then everything is put back.
+    $aside = "$(Split-Path $pwd)\others-pristine"
+    robocopy . $aside /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
+    Written 'reference' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
+    robocopy . "$Logs\reference" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $aside . /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
+    "      and put back: $(@(Get-ChildItem . -Recurse -File -Include *.obj, *.tlog).Count) objects and tracking files left"
+}
 Written 'first' { & $Tool @flags }
 Show 'first' '^MSBuild asked|^MSBuild builds alone|^Time: |PROBLEM: |^Cache|FBuild: (OK|Error)'
 Show 'first' '^Left to MSBuild'
@@ -42,6 +52,7 @@ if ($left) { Written 'msbuild-again' { & $msbuild $Solution /m /nologo /nr:false
 $always = @($new | ForEach-Object FullName)
 $more = @($left | Where-Object { $_ -notin $always })
 if ($more) { Fail "MSBuild built $($more.Count) more"; $more | Select-Object -First 20 | ForEach-Object { "      $_" } }
+if ($Compare) { robocopy . "$Logs\ours" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null; & "$PSScriptRoot\tlogs.ps1" -Want "$Logs\reference" -Have "$Logs\ours" }
 Written 'devenv' { & $devenv $Solution /build "$Config|$Platform" }
 $left = @($new | ForEach-Object FullName); $first = Show 'devenv' 'up-to-date'; $first
 if ($left) {
