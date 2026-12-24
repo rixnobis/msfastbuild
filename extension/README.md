@@ -31,7 +31,7 @@ The first build with FASTBuild compiles everything, also what Visual Studio had 
 
 In Tools > Options > FASTBuild:
 
-- **Use a cache**: compiled objects are kept in the cache folder and used again, for instance after switching branches.
+- **Use a cache**: compiled objects are kept in the cache folder and used again, for instance after switching branches. The folder only grows, so empty it now and then.
 - **Use other machines**: FASTBuild sends work to the machines that run its worker. They find each other through a shared folder. See [FASTBuild's documentation](https://fastbuild.org/docs/features/distribution.html).
 - Another `FBuild.exe`, and more arguments for it.
 

@@ -45,6 +45,17 @@ try {
     Check 'it builds' $result 'FASTBuild is done'
     Check 'and names the project' ((Pane 'FASTBuild') -match 'Building app, Release\|x64') $true
 
+    "== a cache, with nothing but the option"
+    T { [Ide]::Option($dte, 'Cache', $true) }
+    foreach ($time in 'filled', 'used') {
+        Clear-Panes; Run 'Build.CleanSolution'; $null = Until 60 { (Pane 'Build') -match '=+ Clean: ' }
+        Check 'the program is gone' (Test-Path x64\Release\app.exe) $false
+        Clear-Panes; Run 'FASTBuild.BuildSolution'; Finish
+        Check "the cache is $time" ((Pane 'FASTBuild') -match '<CACHE>') ($time -eq 'used')
+        Check 'then Visual Studio finds nothing to do' ((Summary) -match '^Build: 0 succeeded, 0 failed, 2 up-to-date') $true
+    }
+    T { [Ide]::Option($dte, 'Cache', $false) }
+
     "== FASTBuild before Visual Studio's own commands"
     T { [Ide]::Option($dte, 'BeforeVisualStudio', $true) }
     Add-Content other.cc '// edited'

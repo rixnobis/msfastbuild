@@ -29,7 +29,7 @@ namespace msfastbuild.Extension
 		public bool Cache { get; set; }
 
 		[Category("Cache"), DisplayName("Cache folder"), DefaultValue(""),
-		Description("Where the cache is. When empty, the environment variable FASTBUILD_CACHE_PATH counts.")]
+		Description("Where the cache is. When empty, the environment variable FASTBUILD_CACHE_PATH counts, and without that %LOCALAPPDATA%\\msfastbuild\\cache. FASTBuild never deletes anything there by itself.")]
 		public string CachePath { get; set; } = "";
 
 		[Category("FASTBuild"), DisplayName("FBuild.exe"), DefaultValue(""),
@@ -51,6 +51,8 @@ namespace msfastbuild.Extension
 			R.Z7 = Cache;
 			if (!string.IsNullOrWhiteSpace(BrokeragePath)) R.Environment["FASTBUILD_BROKERAGE_PATH"] = BrokeragePath.Trim();
 			if (!string.IsNullOrWhiteSpace(CachePath)) R.Environment["FASTBUILD_CACHE_PATH"] = CachePath.Trim();
+			else if (Cache && string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("FASTBUILD_CACHE_PATH")))
+				R.Environment["FASTBUILD_CACHE_PATH"] = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "msfastbuild", "cache");
 		}
 
 		protected override void OnApply(PageApplyEventArgs E)
