@@ -75,6 +75,86 @@ namespace msfastbuild
 					Lower(User, Part.Objects, "MSBuild makes " + NameOf(P) + ", which it links");
 		}
 
+		// Library items name files for the linker, beside the options.
+		public static IEnumerable<string> LibraryItems(Project P)
+		{
+			return Built(P, "Library").Select(i => i.EvaluatedInclude);
+		}
+
+		// The projects whose libraries MSBuild links without being told in the options. A static library passes on
+		// those of its own references that ask for it.
+		public static IEnumerable<msfastbuild.MSFBProject> LinkedProjects(msfastbuild.MSFBProject P)
+		{
+			var Found = new List<msfastbuild.MSFBProject>();
+			Action<msfastbuild.MSFBProject> Add = null;
+			Add = From =>
+			{
+				foreach (var R in From.LinkReferences.Where(r => !Found.Contains(r)))
+				{
+					Found.Add(R);
+					if (TypeOf(R) == "StaticLibrary")
+						Add(R);
+				}
+			};
+			Add(P);
+			return Found;
+		}
+
+		// Matches the libraries named in linker options with the files the other projects make. Such a project is
+		// needed first, and nothing else may say so: CMake switches the linking of references off.
+		public static void FindNamedLibraries(List<msfastbuild.MSFBProject> Projects)
+		{
+			var MadeBy = new Dictionary<string, msfastbuild.MSFBProject>(NoCase);
+			foreach (var P in Projects)
+			{
+				string File = TypeOf(P) == "StaticLibrary" ? Setting(P.Proj, "Lib", "OutputFile") : Links(P) ? Setting(P.Proj, "Link", "ImportLibrary") : "";
+				if (File.Length > 0)
+					MadeBy[Path.GetFullPath(Path.Combine(P.Proj.DirectoryPath, File))] = P;
+			}
+			foreach (var P in Projects)
+			{
+				string Tool = TypeOf(P) == "StaticLibrary" ? "Lib" : Links(P) ? "Link" : null;
+				if (Tool == null) continue;
+				string[] Dirs = new[] { "." }.Concat(List(Setting(P.Proj, Tool, "AdditionalLibraryDirectories"))).Where(d => d.IndexOfAny(new[] { '%', '$', '"' }) < 0).ToArray();
+				foreach (string Name in List(Setting(P.Proj, Tool, "AdditionalDependencies")).Concat(LibraryItems(P.Proj)))
+				{
+					if (P.NamedLibraries.ContainsKey(Name) || Name.IndexOfAny(new[] { '%', '$', '"' }) >= 0) continue;
+					msfastbuild.MSFBProject Maker = null;
+					if (!Dirs.Any(d => MadeBy.TryGetValue(Path.GetFullPath(Path.Combine(P.Proj.DirectoryPath, d, Name)), out Maker)) || Maker == P) continue;
+					P.NamedLibraries[Name] = Maker;
+					if (!P.References.Contains(Maker))
+						P.References.Add(Maker);
+				}
+			}
+		}
+
+		// FASTBuild wants a node defined before it is used.
+		public static List<msfastbuild.MSFBProject> InBuildOrder(List<msfastbuild.MSFBProject> Projects)
+		{
+			var Ordered = new List<msfastbuild.MSFBProject>();
+			var Seen = new HashSet<msfastbuild.MSFBProject>();
+			Action<msfastbuild.MSFBProject> Add = null;
+			Add = P =>
+			{
+				if (!Seen.Add(P)) return;
+				P.References.ForEach(Add);
+				Ordered.Add(P);
+			};
+			Projects.ForEach(Add);
+			return Ordered;
+		}
+
+		static IEnumerable<string> List(string Value)
+		{
+			return Value.Split(';').Select(v => v.Trim()).Where(v => v.Length > 0);
+		}
+
+		static string Setting(Project P, string Tool, string Name)
+		{
+			ProjectItemDefinition Definition;
+			return P.ItemDefinitions.TryGetValue(Tool, out Definition) ? Definition.GetMetadataValue(Name).Trim() : "";
+		}
+
 		static void Lower(msfastbuild.MSFBProject P, Part To, string Reason)
 		{
 			if (P.Part <= To) return;
@@ -206,6 +286,10 @@ namespace msfastbuild
 				Lower(M, Part.Objects, Assembler + " items");
 			else if (HasCommand(P, "PreLinkEvent"))
 				Lower(M, Part.Objects, "it runs a command before linking");
+			else if (Built(P, "Object").Any())
+				Lower(M, Part.Objects, "it takes object files as input");
+			else if (Type == "StaticLibrary" && (M.NamedLibraries.Count > 0 || LibraryItems(P).Any()))
+				Lower(M, Part.Objects, "it takes in another library");
 			return false;
 		}
 	}

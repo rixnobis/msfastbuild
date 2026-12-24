@@ -151,8 +151,11 @@ namespace msfastbuild
 		{
 			public Project Proj;
 			public List<MSFBProject> Dependents = new List<MSFBProject>();
-			public List<MSFBProject> Dependencies = new List<MSFBProject>();
 			public List<MSFBProject> References = new List<MSFBProject>(); // Every project it needs first, linked or not.
+			public List<MSFBProject> LinkReferences = new List<MSFBProject>(); // Those whose library MSBuild links by itself.
+			// Those whose library the linker options name, by the name used there. CMake writes all of them that way.
+			public Dictionary<string, MSFBProject> NamedLibraries = new Dictionary<string, MSFBProject>(StringComparer.OrdinalIgnoreCase);
+			public string LinkNode = ""; // The Library, Executable or DLL node, OutputNode without the steps after it.
 			public string MissingReference;
 			public Part Part = Part.All;
 			public string Reason; // Why Part is not All, null when there is nothing to build either.
@@ -232,6 +235,9 @@ namespace msfastbuild
 					project.References.AddRange(EvaluatedProjects.Where(p => p != project && !project.References.Contains(p) && Needed.Contains(p.Proj.FullPath, StringComparer.OrdinalIgnoreCase)));
 			}
 
+			Scope.FindNamedLibraries(EvaluatedProjects);
+			EvaluatedProjects = Scope.InBuildOrder(EvaluatedProjects);
+
 			bool OneBff = !string.IsNullOrEmpty(CommandLineOptions.OneBff);
 			// Only -t runs MSBuild afterwards. Without it, a project FASTBuild can't build is an error.
 			bool CanLeave = OneBff && CommandLineOptions.Track;
@@ -239,9 +245,6 @@ namespace msfastbuild
 			for (int i = 0; i < EvaluatedProjects.Count; ++i)
 			{
 				EvaluatedProjects[i].NodePrefix = OneBff ? string.Format("p{0}_", i) : "";
-				foreach (var dep in EvaluatedProjects[i].Dependents)
-					if (!dep.Dependencies.Contains(EvaluatedProjects[i]))
-						dep.Dependencies.Add(EvaluatedProjects[i]);
 			}
 
 			StringBuilder Combined = new StringBuilder();
@@ -428,6 +431,8 @@ namespace msfastbuild
 									continue;
 								}
 								newProj.References.Add(Referred);
+								if (ProjRef.GetMetadataValue("LinkLibraryDependencies") == "true")
+									newProj.LinkReferences.Add(Referred);
 								if (ProjRef.GetMetadataValue("ReferenceOutputAssembly") == "true" || ProjRef.GetMetadataValue("LinkLibraryDependencies") == "true")
 									Referred.Dependents.Add(newProj);
 							}
@@ -883,6 +888,7 @@ namespace msfastbuild
 
 			List<string> CompileActions = Enumerable.Range(0, ActionNumber).Select(x => string.Format("'{0}action_{1}'", N, x)).ToList();
 			CurrentProject.OutputNode = "";
+			CurrentProject.LinkNode = "";
 
 			if (CurrentProject.Part == Part.Objects)
 			{
@@ -896,7 +902,7 @@ namespace msfastbuild
 
 			if (BuildOutput == BuildType.Application || BuildOutput == BuildType.DynamicLib)
 			{
-				CurrentProject.OutputNode = N + "output";
+				CurrentProject.LinkNode = CurrentProject.OutputNode = N + "output";
 				OutputString.AppendFormat("{0}('{1}')\n{{\n", BuildOutput == BuildType.Application ? "Executable" : "DLL", CurrentProject.OutputNode);
 				OutputString.AppendFormat("\t.Linker = '{0}'\n", Esc(ToolExecutable(ActiveProject, "Link", "link.exe")));
 
@@ -922,16 +928,17 @@ namespace msfastbuild
 				{
 					LinkerOptions += CurrentProject.AdditionalLinkInputs;
 				}
+				foreach (string Library in Scope.LibraryItems(ActiveProject).Where(l => !OneBff || !IsNodeName(l)))
+					LinkerOptions += " \"" + Fwd(ProjectDirRooted(ActiveProject, Library)) + "\"";
 				OutputString.AppendFormat("\t.LinkerOptions = '{0}'\n", Esc("\"%1\" /OUT:\"%2\" " + LinkerOptions));
 				OutputString.AppendFormat("\t.LinkerOutput = '{0}'\n", Esc(OutputFile));
 
 				var Libraries = new List<string>(CompileActions);
 				if (OneBff)
 				{
-					// Direct references only, as MSBuild's ResolvedLinkLib does.
-					foreach (var dep in CurrentProject.Dependencies)
-						if (!string.IsNullOrEmpty(dep.OutputNode) && dep.Proj.GetPropertyValue("ConfigurationType") == "StaticLibrary")
-							Libraries.Add("'" + dep.OutputNode + "'");
+					// For a DLL node FASTBuild passes its import library.
+					Libraries.AddRange(Scope.LinkedProjects(CurrentProject).Concat(CurrentProject.NamedLibraries.Values)
+						.Where(p => p.LinkNode.Length > 0).Distinct().Select(p => "'" + p.LinkNode + "'"));
 				}
 				OutputString.Append("\t.Libraries = { ");
 				OutputString.Append(string.Join(",", Libraries));
@@ -941,7 +948,7 @@ namespace msfastbuild
 			}
 			else if(BuildOutput == BuildType.StaticLib && HasCompileActions)
 			{
-				CurrentProject.OutputNode = N + "output";
+				CurrentProject.LinkNode = CurrentProject.OutputNode = N + "output";
 				OutputString.AppendFormat("Library('{0}')\n{{\n", CurrentProject.OutputNode);
 				OutputString.AppendFormat("\t.Compiler = '{0}'\n", CC);
 				OutputString.AppendFormat("\t.CompilerOptions = '{0}'\n", Esc(string.Format("\"%1\" /Fo\"%2\" /c {0}", CompilerOptions)));
@@ -1085,6 +1092,14 @@ namespace msfastbuild
 			return S.ToString();
 		}
 
+		// Whether a name in the linker options stands for a library this .bff builds. It then goes into .Libraries,
+		// so that FASTBuild links after building it.
+		static bool IsNodeName(string Name)
+		{
+			MSFBProject P;
+			return CurrentProject.NamedLibraries.TryGetValue(Name, out P) && P.LinkNode.Length > 0;
+		}
+
 		// Task properties holding paths. MSBuild runs the tools from the project directory;
 		// FASTBuild runs them from the bff's, so relative values are rooted at the project.
 		static readonly HashSet<string> PathProperties = new HashSet<string>
@@ -1178,6 +1193,8 @@ namespace msfastbuild
 					if (CommandLineOptions.Z7 && MetaData.Name == "DebugInformationFormat" &&
 						(EvaluatedValue == "ProgramDatabase" || EvaluatedValue == "EditAndContinue"))
 						EvaluatedValue = "OldStyle";
+					if (MetaData.Name == "AdditionalDependencies" && !string.IsNullOrEmpty(CommandLineOptions.OneBff))
+						EvaluatedValue = string.Join(";", EvaluatedValue.Split(';').Where(n => !IsNodeName(n.Trim())));
 					if (PathProperties.Contains(MetaData.Name))
 						EvaluatedValue = RootPathList(ProjectDir, EvaluatedValue, MetaData.Name == "AdditionalDependencies");
 					if (FileOutputProperties.Contains(MetaData.Name) && EvaluatedValue.IndexOfAny(new[] { '%', '$', '"', ';' }) < 0)
