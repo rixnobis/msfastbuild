@@ -6,6 +6,8 @@
     <Description xml:space="preserve">Builds any C++ solution through FASTBuild, on all cores and on other machines, and shows it while it runs. Visual Studio finishes the build, so F5 afterwards rebuilds only what you edit.</Description>
     <MoreInfo>https://github.com/rixnobis/msfastbuild</MoreInfo>
     <License>license.txt</License>
+    <Icon>icon.png</Icon>
+    <PreviewImage>icon.png</PreviewImage>
     <Tags>FASTBuild, C++, build, distributed build, compile cache</Tags>
     <Preview>true</Preview>
   </Metadata>

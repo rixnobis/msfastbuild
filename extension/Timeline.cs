@@ -67,7 +67,7 @@ namespace msfastbuild.Extension
 		Point DragFrom;
 		bool Dragging, Dragged;
 		Job Chosen_;
-		public readonly ScrollBar Across = new ScrollBar { Orientation = Orientation.Horizontal }, Down = new ScrollBar { Orientation = Orientation.Vertical };
+		public readonly ScrollBar Across = new ScrollBar { Orientation = Orientation.Horizontal, Visibility = Visibility.Hidden }, Down = new ScrollBar { Orientation = Orientation.Vertical, Visibility = Visibility.Hidden };
 
 		public event Action<Job> ChosenChanged;
 

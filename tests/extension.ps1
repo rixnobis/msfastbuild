@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
 New-Item -ItemType Directory $Work -Force | Out-Null
 $script:failed = 0
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+try { Set-DisplayResolution -Width 1600 -Height 1000 -Force } catch { "      the screen stays as it is: $_" }
 
 function Check($what, $is, $want) {
     if ("$is" -eq "$want") { "ok    $what" } else { "FAIL  $what`n        is:   $is`n        want: $want"; $script:failed++ }
@@ -48,10 +49,21 @@ function Finish($seconds = 240) {
     Start-Sleep 1
 }
 function Summary { if ((Pane 'Build') -match '=+ (Build: .*?) =+') { $Matches[1] } else { 'none' } }
+# The first start asks for an account and for colours.
+function Answer($names) {
+    $of = [Windows.Automation.AutomationElement]
+    $mine = New-Object Windows.Automation.PropertyCondition $of::ProcessIdProperty, $devenv.Id
+    foreach ($w in $of::RootElement.FindAll('Children', $mine)) {
+        foreach ($name in $names) {
+            $e = $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition $of::NameProperty, $name))
+            if ($e) { try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "      answered: $name" } catch { "      can't press ${name}: $_" } }
+        }
+    }
+}
 function Start-VisualStudio($solution) {
     $script:devenv = Start-Process "$vs\Common7\IDE\devenv.exe" "`"$solution`" /nosplash /log `"$Work\ActivityLog.xml`"" -PassThru
     $script:dte = $null
-    for ($k = 0; $k -lt 120 -and -not $script:dte; $k++) { Start-Sleep 1; try { $script:dte = [Runtime.InteropServices.Marshal]::GetActiveObject('VisualStudio.DTE.18.0') } catch { } }
+    for ($k = 0; $k -lt 120 -and -not $script:dte; $k++) { Start-Sleep 1; Answer 'Skip and add accounts later.', 'Skip this for now.', 'Start Visual Studio'; try { $script:dte = [Runtime.InteropServices.Marshal]::GetActiveObject('VisualStudio.DTE.18.0') } catch { } }
     if (-not $script:dte) { Picture 'no-automation'; throw 'Visual Studio gives no automation object' }
     if (-not (Until 180 { $dte.Solution.IsOpen -and $dte.Solution.SolutionBuild.ActiveConfiguration })) { Picture 'no-solution'; throw 'the solution does not open' }
     T { $dte.MainWindow.WindowState = 1 } # maximized

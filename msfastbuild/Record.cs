@@ -21,15 +21,16 @@ namespace msfastbuild
 		}
 
 		// For the recording pass: the four tools are called for every file, up to date or not. Custom steps still run
-		// only when they have to, or every build would make every generated header anew.
+		// only when they have to, or every build would make every generated header anew: they are tracked as in any build,
+		// and only from the first of the four tools on is tracking off.
 		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
-			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
+			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <PropertyGroup><TrackFileAccess>false</TrackFileAccess></PropertyGroup>\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
 			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
 
 		// Commands around the link want its result, and there is none yet.
-		public const string Properties = " /p:TrackFileAccess=false /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
+		public const string Properties = " /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
 
 		// The calls stay the same until a project, something it imports or the input of a custom step changes.
 		public static bool StillValid(string Dir, string Settings)

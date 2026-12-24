@@ -31,6 +31,7 @@
       <ResourceName>Menus.ctmenu</ResourceName>
     </VSCTCompile>
     <Content Include="..\license.txt" Link="license.txt" />
+    <Content Include="icon.png" />
     <Content Include="..\msfastbuild\bin\Release\net48\*.exe;..\msfastbuild\bin\Release\net48\*.dll;..\msfastbuild\bin\Release\net48\*.config" Link="tool\%(Filename)%(Extension)" VSIXSubPath="tool" />
     <Content Include="$(FBuildDir)\FBuild.exe" Link="tool\FBuild.exe" VSIXSubPath="tool" />
     <Content Include="$(FBuildDir)\LICENSE.TXT" Link="tool\FASTBuild-LICENSE.txt" VSIXSubPath="tool" />
