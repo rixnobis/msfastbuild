@@ -13,6 +13,7 @@ namespace msfastbuild
 	{
 		public readonly string Exe, Target, Config, Platform;
 		public string OnlyProject = null; // The MSBuild target of one project of the solution.
+		public List<string[]> EventsRan = new List<string[]>(); // Project, configuration and platform of the pre-link events that ran already.
 		public bool EventsDone; // Whether the pre-build events ran already.
 
 		public MSBuild(string Exe, string Target, string Config, string Platform)
@@ -50,14 +51,21 @@ namespace msfastbuild
 			Track.MakePdbs();
 			// Or MSBuild deletes the object of every call with a single source first. Visual Studio 2022 doesn't listen to the property.
 			string Targets = Manifest + ".targets";
-			WriteTargets(Targets, "<Project>\n  <Target Name=\"MsfastbuildKeep\" BeforeTargets=\"ClCompile\" Condition=\"'@(ClCompile)' != ''\">\n    <ItemGroup>\n      <ClCompile><DeleteOutputBeforeExecute>false</DeleteOutputBeforeExecute></ClCompile>\n    </ItemGroup>\n  </Target>\n</Project>\n");
+			// Those pre-link events ran a moment ago, and some can't run twice.
+			string Ran = string.Concat(EventsRan.Select(e => "    <PreLinkEventUseInBuild Condition=\"'$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)' == '" + Text(string.Join("|", e)) + "'\">false</PreLinkEventUseInBuild>\n"));
+			WriteTargets(Targets, "<Project>\n  <PropertyGroup>\n" + Ran + "  </PropertyGroup>\n  <Target Name=\"MsfastbuildKeep\" BeforeTargets=\"ClCompile\" Condition=\"'@(ClCompile)' != ''\">\n    <ItemGroup>\n      <ClCompile><DeleteOutputBeforeExecute>false</DeleteOutputBeforeExecute></ClCompile>\n    </ItemGroup>\n  </Target>\n</Project>\n");
 			return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : "") + Tools() + Import(Targets), "MSFB_MANIFEST", Manifest);
+		}
+
+		// As it has to be in a project file.
+		static string Text(string S)
+		{
+			return System.Security.SecurityElement.Escape(string.Concat(S.Select(c => "%;$@'()*?=".IndexOf(c) < 0 ? c.ToString() : "%" + ((int)c).ToString("X2"))));
 		}
 
 		// Runs only the pre-build events.
 		public bool RunEvents(List<string[]> Events, string FileName)
 		{
-			Func<string, string> Text = s => System.Security.SecurityElement.Escape(string.Concat(s.Select(c => "%;$@'()*?=".IndexOf(c) < 0 ? c.ToString() : "%" + ((int)c).ToString("X2"))));
 			string Solution = Target.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? "" : string.Concat(new[]
 			{
 				"SolutionDir=" + Text(Path.GetDirectoryName(Target) + "\\"), "SolutionPath=" + Text(Target), "SolutionFileName=" + Text(Path.GetFileName(Target)),
@@ -100,7 +108,13 @@ namespace msfastbuild
 			string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "msfastbuild", "fbtrack-" + File.GetLastWriteTimeUtc(Stub).Ticks);
 			Directory.CreateDirectory(Dir);
 			foreach (string Name in Names.Select(n => Path.Combine(Dir, n)).Where(n => !File.Exists(n)))
-				File.Copy(Stub, Name);
+			{
+				// Another msfastbuild may be doing the same, and nobody may find half a file.
+				string New = Name + "." + Guid.NewGuid().ToString("N");
+				File.Copy(Stub, New);
+				try { File.Move(New, Name); }
+				catch (IOException) { File.Delete(New); }
+			}
 			return Dir;
 		}
 

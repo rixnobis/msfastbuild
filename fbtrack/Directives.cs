@@ -20,7 +20,15 @@ static class Directives
 		{
 			using (var S = new BufferedStream(new FileStream(Name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), 4096))
 			{
-				if (Encoding.ASCII.GetString(Bytes(S, 0, 8)) != "!<arch>\n")
+				byte[] Start = Bytes(S, 0, 8);
+				// Made by clang for optimizing at link time. The options for the linker are in there as text.
+				if (Start[0] == 'B' && Start[1] == 'C' && Start[2] == 0xC0 && Start[3] == 0xDE)
+				{
+					if (S.Length < 1 << 28)
+						foreach (Match M in DefaultLib.Matches(Encoding.GetEncoding(28591).GetString(Bytes(S, 0, (int)S.Length))))
+							Found.Add(M.Groups[1].Value.Trim('"').Split('\0')[0]);
+				}
+				else if (Encoding.ASCII.GetString(Start) != "!<arch>\n")
 					FromObject(S, 0, S.Length, Found);
 				else
 					for (long At = 8; At + 60 <= S.Length;)
@@ -70,7 +78,7 @@ static class Directives
 			string Section = Encoding.ASCII.GetString(All, I, 8);
 			if (Section != ".drectve" && Section != ".cil$gl\0") continue;
 			long Length = BitConverter.ToUInt32(All, I + 16), Data = BitConverter.ToUInt32(All, I + 20);
-			if (Length > 1 << 20 || Data + Length > Size) continue;
+			if (Length > (Section[1] == 'c' ? 1 << 28 : 1 << 20) || Data + Length > Size) continue;
 			if (Section[1] == 'c')
 			{
 				// Nobody says what the compiler writes here for the linker's compiler. #pragma comment(lib) is a 4 and the name. Something

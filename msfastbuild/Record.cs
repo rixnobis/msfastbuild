@@ -23,7 +23,9 @@ namespace msfastbuild
 		// For the recording pass: the four tools are called for every file, up to date or not. Custom steps still run
 		// only when they have to, or every build would make every generated header anew: they are tracked as in any build,
 		// and only from the first of the four tools on is tracking off.
-		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
+		public static readonly string Targets = "<Project>\n"
+			// Here and not on the command line, where nobody could see any more what the project says.
+			+ "  <PropertyGroup>\n    <MsfastbuildPreLinkUse>$(PreLinkEventUseInBuild)</MsfastbuildPreLinkUse>\n    <PreLinkEventUseInBuild>false</PreLinkEventUseInBuild>\n  </PropertyGroup>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
 			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <PropertyGroup><TrackFileAccess>false</TrackFileAccess><Link_MinimalRebuildFromTracking>false</Link_MinimalRebuildFromTracking></PropertyGroup>\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
 			// MSBuild builds everything again after a change of toolset, by what this file said the last time. The last pass wants to see that.
 			+ "  <Target Name=\"MsfastbuildRecordState\" AfterTargets=\"InitializeBuildStatus\">\n    <WriteLinesToFile File=\"$(LastBuildState)\" Lines=\"@(_ReadProjectStateLine)\" Overwrite=\"true\" Condition=\"'@(_ReadProjectStateLine)' != ''\" />\n    <Delete Files=\"$(LastBuildState)\" Condition=\"'@(_ReadProjectStateLine)' == ''\" />\n  </Target>\n"
@@ -34,13 +36,13 @@ namespace msfastbuild
 			// Pre-build events may write headers, so they have to run before every build.
 			+ "  <Target Name=\"MsfastbuildRecordEvents\" AfterTargets=\"PreBuildEvent\" Condition=\"'$(PreBuildEventUseInBuild)' != 'false'\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).event\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)\" Condition=\"'%(PreBuildEvent.Command)' != ''\" />\n  </Target>\n"
 			// Pre-link events read the objects and may write what the linker reads, so they become a part of the link.
-			+ "  <Target Name=\"MsfastbuildRecordPreLink\" BeforeTargets=\"Link;Lib\">\n    <PropertyGroup><MsfastbuildPreLink>%(PreLinkEvent.Command)</MsfastbuildPreLink></PropertyGroup>\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).prelink\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(TargetPath);$([MSBuild]::Escape('$(MsfastbuildPreLink)'))\" Condition=\"'$(MsfastbuildPreLink)' != ''\" />\n  </Target>\n"
+			+ "  <Target Name=\"MsfastbuildRecordPreLink\" BeforeTargets=\"Link;Lib\" Condition=\"'$(MsfastbuildPreLinkUse)' != 'false'\">\n    <PropertyGroup><MsfastbuildPreLink>%(PreLinkEvent.Command)</MsfastbuildPreLink></PropertyGroup>\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).prelink\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(TargetPath)|$(Configuration)|$(Platform);$([MSBuild]::Escape('$(MsfastbuildPreLink)'))\" Condition=\"'$(MsfastbuildPreLink)' != ''\" />\n  </Target>\n"
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
 			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'))|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(TLogLocation)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
 
 		// Commands around the link want its result, and there is none yet.
-		public const string Properties = " /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
+		public const string Properties = " /p:PostBuildEventUseInBuild=false";
 
 		// The calls stay the same until a project, something it imports or the input of a custom step changes.
 		public static bool StillValid(string Dir, string Settings)
@@ -220,7 +222,7 @@ namespace msfastbuild
 				string Command = string.Join("\r\n", Lines.Skip(1));
 				if (Command.Trim().Length == 0) continue;
 				Step S = L[1].Length == 0 ? null : P.Steps.FirstOrDefault(s => !s.Compiles && Same(s.Output, Path.GetFullPath(L[1])));
-				if (S != null) { S.Before = Command; continue; }
+				if (S != null) { S.Before = Command; S.Project = new[] { L[0], L[2], L[3] }; continue; }
 				foreach (Step Other in P.Steps.Where(s => !s.Compiles && Same(s.Directory.TrimEnd('\\'), Path.GetDirectoryName(L[0]))).ToList())
 				{
 					P.Skipped.Add(Other.Output + " may have a pre-link event");
@@ -240,7 +242,7 @@ namespace msfastbuild
 			foreach (Step S in P.Steps.Where(s => s.Before != null))
 			{
 				string Text = "@echo off\r\n" + (S.Before.Any(c => c > 127) || S.Directory.Any(c => c > 127) ? "chcp 65001 >nul\r\n" : "") + "cd /d \"" + S.Directory.Replace("%", "%%") + "\"\r\nsetlocal\r\nset errorlevel=dummy\r\nset errorlevel=\r\n" + S.Before + "\r\n:VCEnd\r\nexit %errorlevel%\r\n";
-				S.Before = Output + ".prelink-" + Program.Name(S.Output.ToLowerInvariant()) + ".cmd";
+				File.Delete((S.Before = Output + ".prelink-" + Program.Name(S.Output.ToLowerInvariant()) + ".cmd") + ".done");
 				File.WriteAllText(S.Before, Text, new System.Text.UTF8Encoding(false));
 				S.Behind = S.Tool;
 				S.Tool = Path.Combine(StandIns, Path.GetFileName(S.Tool));
@@ -426,17 +428,17 @@ namespace msfastbuild
 			P.Steps.Add(S);
 		}
 
-		// In the order in which the linker finds them, which is that of the file system.
-		static IEnumerable<string> Matching(Call C, string Pattern)
+		// What is there and what the build is going to make, by name, as the file system lists it to the linker.
+		static IEnumerable<string> Matching(Step S, string Pattern, HashSet<string> Made)
 		{
 			int At = Pattern.LastIndexOfAny(new[] { '\\', '/' }) + 1;
-			string Dir = Pattern.Substring(0, At);
-			if (Dir.IndexOfAny(new[] { '*', '?' }) >= 0) throw new NotSupportedException(Pattern + " in " + C.Cwd);
-			Dir = Rooted(C, Dir);
-			return Directory.Exists(Dir) ? Directory.GetFiles(Dir, Pattern.Substring(At)) : new string[0];
+			string Dir = Path.GetFullPath(Path.Combine(S.Directory, Pattern.Substring(0, At).Replace('/', '\\'))).TrimEnd('\\');
+			var Form = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(Pattern.Substring(At)).Replace("\\*", ".*").Replace("\\?", ".") + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+			var Files = Made.Where(f => Same(Path.GetDirectoryName(f), Dir) && Form.IsMatch(Path.GetFileName(f))).Concat(Directory.Exists(Dir) ? Directory.GetFiles(Dir, Pattern.Substring(At)) : new string[0]);
+			return Files.Except(S.Outputs, StringComparer.OrdinalIgnoreCase).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
 		}
 
-		static readonly string[] LinkPaths = { "OUT:", "IMPLIB:", "PDB:", "PDBSTRIPPED:", "MAP:", "DEF:", "ILK:", "LIBPATH:", "MANIFESTFILE:", "MANIFESTINPUT:", "LTCGOUT:", "PGD:", "NATVIS:", "STUB:", "IDLOUT:", "WINMDFILE:", "SOURCELINK:" };
+		static readonly string[] LinkPaths = { "OUT:", "IMPLIB:", "PDB:", "PDBSTRIPPED:", "MAP:", "DEF:", "ILK:", "LIBPATH:", "MANIFESTFILE:", "MANIFESTINPUT:", "LTCGOUT:", "PGD:", "NATVIS:", "STUB:", "IDLOUT:", "WINMDFILE:", "SOURCELINK:", "ORDER:@", "DEFARM64NATIVE:", "KEYFILE:", "ASSEMBLYRESOURCE:", "ASSEMBLYLINKRESOURCE:", "ASSEMBLYMODULE:", "WHOLEARCHIVE:", "DEFAULTLIB:" };
 
 		static void AddLink(Call C, Plan P)
 		{
@@ -446,8 +448,8 @@ namespace msfastbuild
 				if (!IsOption(A))
 				{
 					// Looked up in FindLibraries, when all outputs are known. vcpkg has projects link with ...\lib\*.lib.
-					if (A.IndexOfAny(new[] { '*', '?' }) >= 0) S.Inputs.AddRange(Matching(C, A));
-					else if (A.IndexOfAny(Path.GetInvalidPathChars()) >= 0) throw new NotSupportedException(A + " in " + C.Cwd);
+					if (A.IndexOfAny(new[] { '*', '?' }) >= 0 && A.Substring(0, A.LastIndexOfAny(new[] { '\\', '/' }) + 1).IndexOfAny(new[] { '*', '?' }) >= 0) throw new NotSupportedException(A + " in " + C.Cwd);
+					if (A.IndexOfAny(Path.GetInvalidPathChars()) >= 0) throw new NotSupportedException(A + " in " + C.Cwd);
 					else S.Inputs.Add(A);
 					continue;
 				}
@@ -456,7 +458,8 @@ namespace msfastbuild
 				if (Upper == "/WINMD:ONLY" || Upper == "-WINMD:ONLY") throw new NotSupportedException(A + " in " + C.Cwd); // Makes no program.
 				if (Upper == "/DLL" || Upper == "-DLL") S.Kind = StepKind.Dll;
 				string Name = LinkPaths.FirstOrDefault(n => string.Compare(A, 1, n, 0, n.Length, StringComparison.OrdinalIgnoreCase) == 0);
-				if (Name == null) { S.Options.Add(A); continue; }
+				// A bare name here is one the linker looks for.
+				if (Name == null || (Name == "WHOLEARCHIVE:" || Name == "DEFAULTLIB:") && A.IndexOfAny(new[] { '\\', '/' }, 1) < 0) { S.Options.Add(A); continue; }
 				string Value = Rooted(C, A.Substring(1 + Name.Length).Trim('"'));
 				if (Name == "OUT:") { S.Output = Value; continue; }
 				if (Name == "IMPLIB:") S.ImportLibrary = Value;
@@ -476,22 +479,31 @@ namespace msfastbuild
 			foreach (Step S in P.Steps.Where(s => !s.Compiles))
 			{
 				var Dirs = new[] { S.Directory }.Concat(S.Options.Where(o => o.StartsWith("/LIBPATH:")).Select(o => o.Substring(9))).ToList();
-				var Names = S.Inputs;
+				var Names = S.Inputs.SelectMany(n => n.IndexOfAny(new[] { '*', '?' }) < 0 ? new[] { n } : Matching(S, n, Made)).ToList();
 				string[] More = S.Environment.Where(e => e.StartsWith("LIB=")).SelectMany(e => e.Substring(4).Split(';')).Where(d => d.Length > 0).ToArray();
 				string FirstLibrary = Names.FirstOrDefault(n => n.EndsWith(".lib", StringComparison.OrdinalIgnoreCase));
-				S.LibrariesFirst = FirstLibrary != null && !Dirs.Any(d => Made.Contains(Path.GetFullPath(Path.Combine(d, FirstLibrary.Replace('/', '\\')))));
+				S.LibrariesFirst = FirstLibrary != null && !Dirs.Concat(More).Any(d => Made.Contains(Path.GetFullPath(Path.Combine(d, FirstLibrary.Replace('/', '\\')))));
 				S.Inputs = new List<string>();
 				foreach (string Name in Names)
 				{
 					var Places = Dirs.Select(d => Path.GetFullPath(Path.Combine(d, Name.Replace('/', '\\')))).ToList();
 					// The "library directories" of the project come last, together with those of Visual Studio.
-					string Found = Places.FirstOrDefault(p => Made.Contains(p) || File.Exists(p)) ?? More.Select(d => Path.Combine(d, Name)).FirstOrDefault(Made.Contains);
+					string Found = Places.FirstOrDefault(p => Made.Contains(p) || File.Exists(p)) ;
+					if (Found == null)
+					{
+						Found = More.Select(d => Path.Combine(d, Name)).FirstOrDefault(p => Made.Contains(p) || File.Exists(p));
+						if (Found != null && !Made.Contains(Found)) Found = null; // The linker finds it by itself.
+					}
 					if (Found == null && Name.IndexOfAny(new[] { '\\', '/' }) < 0 && Name.EndsWith(".lib", StringComparison.OrdinalIgnoreCase))
 						S.SystemLibraries.Add(Name);
 					else
 						S.Inputs.Add(Found ?? Places[0]);
 				}
 			}
+			// These name a library in an option. It has to be there first.
+			foreach (Step S in P.Steps.Where(s => !s.Compiles))
+				foreach (string O in S.Options.Where(o => o.StartsWith("/WHOLEARCHIVE:") || o.StartsWith("/DEFAULTLIB:")).Select(o => o.Substring(o.IndexOf(':') + 1)).ToList())
+					if (Made.Contains(O) && !S.Inputs.Contains(O, StringComparer.OrdinalIgnoreCase)) S.Inputs.Add(O);
 			// The linker is always told where to put an import library, but a program seldom has one.
 			var Used = new HashSet<string>(P.Steps.SelectMany(s => s.Inputs), StringComparer.OrdinalIgnoreCase);
 			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Program && s.ImportLibrary != null && !Used.Contains(s.ImportLibrary)))

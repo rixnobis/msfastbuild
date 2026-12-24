@@ -233,6 +233,17 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     (Get-Item ext\one.lib).LastWriteTimeUtc = [DateTime]::UtcNow
     Check 'the library is newer' (VisualStudio 'newer') 'rc=0 app.exe'
 
+    # The same with libraries this build makes, and one named in an option.
+    foreach ($how in '<AdditionalDependencies>x64\$(Configuration)\*.lib;%(AdditionalDependencies)</AdditionalDependencies>', '<AdditionalOptions>/WHOLEARCHIVE:x64\$(Configuration)\biglibraryname1234.lib</AdditionalOptions>') {
+        $apart.Replace('<Link>', "<Link>$how") | Set-Content app.vcxproj -NoNewline
+        Remove-Item x64 -Recurse
+        Check 'libraries of this build' ((Written 'own' { & $Tool @flags }) -replace ' .*') 'rc=0'
+        Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' own.log).Count 0
+        Check 'the program runs' (& .\x64\Release\app.exe) 7
+        Check 'nothing left for Visual Studio' (VisualStudio 'own2') 'rc=0'
+        Check 'and nothing the next time' (Written 'own3' { & $Tool @flags }) 'rc=0'
+    }
+
     $apart.Replace('<Link>', '<Link><AdditionalDependencies>biglibraryname1234.lib;%(AdditionalDependencies)</AdditionalDependencies>').Replace('<OutDir>', '<LibraryPath>x64\$(Configuration);$(LibraryPath)</LibraryPath><OutDir>') | Set-Content app.vcxproj -NoNewline
     Remove-Item x64 -Recurse
     Check 'library directories of the project' ((Written 'dirs' { & $Tool @flags }) -replace ' .*') 'rc=0'
@@ -253,9 +264,14 @@ echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</
     $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
     Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
     Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' first.log).Count 0
-    Check 'the event ran before linking, and once for MSBuild' ((Get-Content links.txt) -join ',') "linked yes a;b&c 'd' 100%,linked yes a;b&c 'd' 100%"
+    Check 'the event ran before linking, and only once' ((Get-Content links.txt) -join ',') "linked yes a;b&c 'd' 100%"
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
     Remove-Item Env:MSFB_TEST
+    (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<PreLinkEventUseInBuild>false</PreLinkEventUseInBuild><OutDir>') | Set-Content app.vcxproj -NoNewline
+    Add-Content main.cc '// edited'
+    Check 'with the event turned off' ((Written 'off' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'it does not run' @(Get-Content links.txt).Count 1
+    Check 'no environment is left lying around' (Test-Path "$mode.env") $false
 
     Fresh 'small' "cmake-prelink-$mode"
     Get-ChildItem | Remove-Item -Recurse

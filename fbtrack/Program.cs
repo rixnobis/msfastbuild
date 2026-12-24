@@ -56,7 +56,7 @@ static class Program
 		{
 			return Pass(Self, Real, Raw, Args);
 		}
-		catch (Exception E) when (E is IOException || E is UnauthorizedAccessException)
+		catch (Exception E) when (E is IOException || E is UnauthorizedAccessException || E is ArgumentException || E is NotSupportedException)
 		{
 			Console.WriteLine("  calling the real " + Self + ": " + E.Message);
 			return Run(Real, Raw);
@@ -66,7 +66,11 @@ static class Program
 	// Called by FASTBuild or ninja: a pre-link event, and then the linker.
 	static int After(string First, string Real, string Raw)
 	{
-		var Info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c \"\"" + First + "\"\"") { UseShellExecute = false };
+		var Info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c \"\"" + First + "\"\"")  
+		{
+			// A console of its own, as it may change the code page while compilers write to ours, and nobody there to answer a question.
+			UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+		};
 		string Env = Environment.GetEnvironmentVariable("MSFB_FIRST_ENV");
 		if (File.Exists(Env))
 			foreach (string Line in File.ReadAllLines(Env))
@@ -78,6 +82,13 @@ static class Program
 		foreach (string Name in new[] { "MSFB_FIRST", "MSFB_FIRST_ENV", "MSFB_TOOL" }) Info.EnvironmentVariables.Remove(Name);
 		using (Process P = Process.Start(Info))
 		{
+			P.StandardInput.Close();
+			using (Stream Out = Console.OpenStandardOutput(), Error = Console.OpenStandardError())
+			{
+				var Errors = P.StandardError.BaseStream.CopyToAsync(Error);
+				P.StandardOutput.BaseStream.CopyTo(Out);
+				Errors.Wait();
+			}
 			P.WaitForExit();
 			if (P.ExitCode != 0)
 			{
@@ -85,7 +96,9 @@ static class Program
 				return P.ExitCode;
 			}
 		}
-		return Run(Real, Raw);
+		int Result = Run(Real, Raw);
+		if (Result == 0) File.WriteAllText(First + ".done", "");
+		return Result;
 	}
 
 	static int Pass(string Self, string Real, string Raw, List<string> Args)
@@ -275,7 +288,7 @@ static class Program
 			return Run(Real, Raw); // Doesn't make what /OUT says.
 		string Output = Path.GetFullPath(Out.Substring(5).Trim('"'));
 		string[] LibDirs = Args.Where(a => IsOption(a, "LIBPATH:")).Select(a => a.Substring(9).Trim('"'))
-			.Concat((Environment.GetEnvironmentVariable("LIB") ?? "").Split(';')).Where(d => d.Length > 0).ToArray();
+			.Concat((Environment.GetEnvironmentVariable("LIB") ?? "").Split(';').Select(d => d.Trim().Trim('"'))).Where(d => d.Length > 0).ToArray();
 		var Inputs = new List<string>();
 		foreach (string Arg in Args)
 		{
@@ -285,6 +298,10 @@ static class Program
 			else if (IsOption(Arg, "WHOLEARCHIVE:")) Name = Arg.Substring(14).Trim('"');
 			else if (IsOption(Arg, "DEFAULTLIB:")) Name = Arg.Substring(12).Trim('"');
 			else if (IsOption(Arg, "ORDER:@")) Name = Arg.Substring(8).Trim('"');
+			else if (IsOption(Arg, "DEFARM64NATIVE:")) Name = Arg.Substring(16).Trim('"');
+			else if (IsOption(Arg, "KEYFILE:")) Name = Arg.Substring(9).Trim('"');
+			else if (IsOption(Arg, "ASSEMBLYRESOURCE:")) Name = Arg.Substring(18).Split(',')[0].Trim('"');
+			else if (IsOption(Arg, "ASSEMBLYMODULE:")) Name = Arg.Substring(16).Trim('"');
 			else if (IsOption(Arg, "SOURCELINK:")) Name = Arg.Substring(12).Trim('"');
 			else if (IsOption(Arg, "NATVIS:")) Name = Arg.Substring(8).Trim('"');
 			else if (IsOption(Arg, "STUB:")) Name = Arg.Substring(6).Trim('"');
@@ -313,7 +330,9 @@ static class Program
 						if (Found != null) Inputs.Add(Path.GetFullPath(Found));
 					}
 		}
-		Inputs = Inputs.Distinct(NoCase).ToList();
+		// A pattern can match what the linker makes itself.
+		string Own = Args.Where(a => IsOption(a, "IMPLIB:")).Select(a => Path.GetFullPath(a.Substring(8).Trim('"'))).LastOrDefault();
+		Inputs = Inputs.Where(i => !NoCase.Equals(i, Own) && !NoCase.Equals(i, Output)).Distinct(NoCase).ToList();
 		string Call;
 		string Why = !Outputs.TryGetValue(Output, out Call) ? "not made by FASTBuild" : Call != ThisCall ? OtherCall() : Stale(Output, Inputs);
 		if (Why != null)

@@ -234,13 +234,18 @@ namespace msfastbuild
 			string Manifest;
 			Record.RunFirst(P, Output, MSBuild.StandIns());
 			string FirstEnv = Output + ".env";
+			File.Delete(FirstEnv); // It has everything in it, passwords too, so it is never left lying around.
 			if (!O.GenerateOnly && P.Steps.Any(s => s.Before != null))
 				File.WriteAllLines(FirstEnv, Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().Select(e => e.Key + "=" + e.Value));
-			if (Output.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
-				Manifest = RunNinja(O, P, Output, One != null, Wanted);
-			else
-				Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
-			File.Delete(FirstEnv);
+			try
+			{
+				if (Output.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
+					Manifest = RunNinja(O, P, Output, One != null, Wanted);
+				else
+					Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
+			}
+			finally { File.Delete(FirstEnv); }
+			M.EventsRan = P.Steps.Where(s => s.Before != null && File.Exists(s.Before + ".done")).Select(s => s.Project).ToList();
 			if (O.GenerateOnly)
 				return 0;
 			// MSBuild looks for the object. If only that is left, it would compile everything against a header that isn't there.
