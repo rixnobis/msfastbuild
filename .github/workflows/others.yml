@@ -28,7 +28,7 @@ jobs:
           - { name: winmerge, repo: WinMerge/winmerge, solution: ALL.sln }
           - { name: sumatra, repo: sumatrapdfreader/sumatrapdf, solution: vs2022/SumatraPDF.sln }
           - { name: ppsspp, repo: hrydgard/ppsspp, solution: Windows/PPSSPP.sln }
-          - { name: systeminformer, repo: winsiderss/systeminformer, solution: SystemInformer.sln }
+          - { name: x86, repo: microsoft/DirectXTK, solution: DirectXTK_Desktop_2026.slnx, platform: Win32, config: Debug }
           - { name: calculator, repo: microsoft/calculator, solution: src/Calculator.slnx }
     name: ${{ matrix.name }}
     runs-on: windows-2025-vs2026
@@ -57,6 +57,8 @@ jobs:
           git -c core.longpaths=true clone -q --depth 1 --recursive --shallow-submodules --jobs 8 https://github.com/${{ matrix.repo }}.git other
           cd other
           git log -1 --format='%h %s'
+          # Some examples in imgui still ask for the Windows 8.1 SDK.
+          if ('${{ matrix.name }}' -eq 'imgui') { Get-ChildItem *.vcxproj -Recurse | ForEach-Object { (Get-Content $_ -Raw).Replace('>8.1<', '>10.0<') | Set-Content $_ -NoNewline } }
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
           & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" "${{ matrix.solution }}" /nologo /v:q /t:Restore /p:RestorePackagesConfig=true "/p:Configuration=${{ matrix.config || 'Release' }}" "/p:Platform=${{ matrix.platform || 'x64' }}"
           exit 0

@@ -69,6 +69,7 @@ foreach ($case in $cases) {
         Touch-Projects
         Check 'asking again builds nothing new' (Written 'touched' { & $Tool @flags }) $want.touched
         Check 'it did ask' @(Select-String '^Asking MSBuild' touched.log).Count 1
+        Check 'and got the same answer' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
     }
 }
 
@@ -95,13 +96,15 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     "== dependencies, $mode"
     $solution = 'small'; $config = 'Release'
     Fresh $solution "small-dependencies-$mode"
-    # The library is only named in the source, and an option comes from the environment.
-    (Get-Content app.vcxproj -Raw).Replace('</Project></ProjectReference>', '</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>').Replace('<Link>', '<Link><AdditionalLibraryDirectories>$(OutDir)</AdditionalLibraryDirectories>').Replace('NDEBUG;', 'NDEBUG;$(MSFB_TEST);') | Set-Content app.vcxproj -NoNewline
+    # The library is only named in the source, an option comes from the environment, and a header is found through a relative "include directory".
+    (Get-Content app.vcxproj -Raw).Replace('</Project></ProjectReference>', '</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>').Replace('<Link>', '<Link><AdditionalLibraryDirectories>$(OutDir)</AdditionalLibraryDirectories>').Replace('NDEBUG;', 'NDEBUG;$(MSFB_TEST);').Replace('<OutDir>', '<IncludePath>more;$(IncludePath)</IncludePath><OutDir>') | Set-Content app.vcxproj -NoNewline
     Add-Content main.cc '#pragma comment(lib, "biglibraryname1234")'
-    Set-Content other.cc "#ifndef O`n#define O 4`n#endif`nint o() { return O; }"
+    $null = mkdir more; Set-Content more\inmore.h '// found'
+    Set-Content other.cc "#include <inmore.h>`n#ifndef O`n#define O 4`n#endif`nint o() { return O; }"
     Set-Content app.h '// nothing'; Set-Content app.rc "#include `"app.h`"`r`n1 RCDATA { `"hello`" }"
     $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
     Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
     Check 'the program runs' (& .\x64\Release\app.exe) 7
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
 

@@ -24,7 +24,7 @@ namespace msfastbuild
 		// only when they have to, or every build would make every generated header anew: they are tracked as in any build,
 		// and only from the first of the four tools on is tracking off.
 		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
-			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <PropertyGroup><TrackFileAccess>false</TrackFileAccess></PropertyGroup>\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
+			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <PropertyGroup><TrackFileAccess>false</TrackFileAccess><Link_MinimalRebuildFromTracking>false</Link_MinimalRebuildFromTracking></PropertyGroup>\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
 			// MSBuild builds everything again after a change of toolset, by what this file said the last time. The last pass wants to see that.
 			+ "  <Target Name=\"MsfastbuildRecordState\" AfterTargets=\"InitializeBuildStatus\">\n    <WriteLinesToFile File=\"$(LastBuildState)\" Lines=\"@(_ReadProjectStateLine)\" Overwrite=\"true\" Condition=\"'@(_ReadProjectStateLine)' != ''\" />\n    <Delete Files=\"$(LastBuildState)\" Condition=\"'@(_ReadProjectStateLine)' == ''\" />\n  </Target>\n"
 			// Nothing is built yet. Should it stay that way, Visual Studio must not take this for a finished build.
@@ -201,7 +201,19 @@ namespace msfastbuild
 
 		static Step NewStep(Call C, StepKind Kind)
 		{
-			return new Step { Kind = Kind, Tool = C.Real, Directory = C.Cwd, Environment = C.Env, Call = C.Id };
+			return new Step { Kind = Kind, Tool = C.Real, Directory = C.Cwd, Environment = C.Env.Select(e => RootedList(C, e)).ToList(), Call = C.Id };
+		}
+
+		// "Include directories" of a project may be relative to it, and nothing runs in its directory here.
+		static string RootedList(Call C, string Variable)
+		{
+			int At = Variable.IndexOf('=');
+			if (!new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH" }.Contains(Variable.Substring(0, At))) return Variable;
+			return Variable.Substring(0, At + 1) + string.Join(";", Variable.Substring(At + 1).Split(';').Where(d => d.Trim().Length > 0).Select(d =>
+			{
+				try { return Path.GetFullPath(Path.Combine(C.Cwd, d.Trim().Trim('"'))); }
+				catch (Exception E) when (E is ArgumentException || E is NotSupportedException || E is PathTooLongException) { return d; }
+			}));
 		}
 
 		static string Rooted(Call C, string Name)
