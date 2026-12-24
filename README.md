@@ -34,7 +34,9 @@ Older versions of msfastbuild worked the options out from the project files. Tha
 
 ## In Visual Studio
 
-Add one entry under Tools > External Tools for each configuration you build, as External Tools can't tell which one is active:
+There is an [extension](extension/README.md) that adds the build to Visual Studio's Build menu, brings FASTBuild along and shows the jobs while they run. It isn't on the marketplace yet. Each run of the [tests](https://github.com/rixnobis/msfastbuild/actions/workflows/build.yml) on GitHub has a current `msfastbuild.vsix` among its artifacts, and `dotnet build -c Release msfastbuild` followed by `MSBuild extension\extension.csproj /restore /p:Configuration=Release /p:FBuildDir=DIRECTORY_OF_FBUILD` makes one.
+
+Without it, add one entry under Tools > External Tools for each configuration you build:
 
 - Command: the path to `msfastbuild.exe`
 - Arguments: `-s "$(SolutionDir)$(SolutionFileName)" -o "$(SolutionDir)fbuild-debug.bff" -x -c Debug -f x64 -a"-dist -ide"`
@@ -58,7 +60,7 @@ If you use neither `-x` nor `-t`, you can still start the debugger on what FASTB
 | Option | Meaning |
 |---|---|
 | `-s FILE` | The solution. |
-| `-p FILE` | One project, alone or with `-s`, instead of the whole solution. |
+| `-p FILE` | One project, alone or with `-s`, instead of the whole solution. With `-s` and `-x` it is built with what it needs. |
 | `-c NAME`, `-f NAME` | Configuration and platform. Default: `Debug` and `Win32`. |
 | `-o FILE` | Write all projects into this one `.bff` file. |
 | `-x` | With `-o`: build with the command lines MSBuild uses, see above. |
@@ -68,7 +70,8 @@ If you use neither `-x` nor `-t`, you can still start the debugger on what FASTB
 | `-b FILE` | Path of `FBuild.exe`. |
 | `-g` | Write the `.bff` file and stop. |
 | `-u` | Combine source files into unity files. Not every project compiles that way. |
-| `-v NUMBER` | Major version of Visual Studio, for instance `18`. Default: the newest one installed. |
+| `-v NAME` | Visual Studio to use: its major version, for instance `18`, or its directory. Default: the newest one installed. |
+| `--host NAME` | For programs that run msfastbuild: the output is UTF-8, and the build stops when the Windows event of this name is set. The exit code is then 3. |
 
 A value can follow its option directly. For one that starts with a dash, do it that way: `-a"-dist -ide"`.
 
