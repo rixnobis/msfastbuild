@@ -1,0 +1,73 @@
+name: Other people's solutions
+
+# Builds open source programs with msfastbuild, to find what it can't do. Started by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Names from the list below, with commas, or: all'
+        default: 'all'
+      mode:
+        description: 'fastbuild or ninja'
+        default: 'fastbuild'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: notepad, repo: notepad-plus-plus/notepad-plus-plus, solution: PowerEditor/visual.net/notepadPlus.sln }
+          - { name: imgui, repo: ocornut/imgui, solution: examples/imgui_examples.sln, platform: Win32, config: Debug }
+          - { name: directxtk, repo: microsoft/DirectXTK, solution: DirectXTK_Desktop_2026.slnx }
+          - { name: winmerge, repo: WinMerge/winmerge, solution: ALL.sln }
+          - { name: sumatra, repo: sumatrapdfreader/sumatrapdf, solution: vs2022/SumatraPDF.sln }
+          - { name: ppsspp, repo: hrydgard/ppsspp, solution: Windows/PPSSPP.sln }
+          - { name: systeminformer, repo: winsiderss/systeminformer, solution: SystemInformer.sln }
+          - { name: calculator, repo: microsoft/calculator, solution: src/Calculator.slnx }
+    name: ${{ matrix.name }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 240
+    steps:
+      - name: Choose
+        id: choose
+        shell: bash
+        run: |
+          case ",${{ inputs.only }}," in *,all,*|*,${{ matrix.name }},*) echo go=1 >> "$GITHUB_OUTPUT";; esac
+      - uses: actions/checkout@v4
+        if: steps.choose.outputs.go
+        with:
+          path: msfastbuild
+      - name: Build msfastbuild, get FASTBuild
+        if: steps.choose.outputs.go
+        shell: pwsh
+        run: |
+          dotnet build -c Release msfastbuild\msfastbuild
+          Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile fastbuild.zip
+          Expand-Archive fastbuild.zip fastbuild
+      - name: Get the solution
+        if: steps.choose.outputs.go
+        shell: pwsh
+        run: |
+          git -c core.longpaths=true clone -q --depth 1 --recursive --shallow-submodules --jobs 8 https://github.com/${{ matrix.repo }}.git other
+          cd other
+          git log -1 --format='%h %s'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
+          & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" "${{ matrix.solution }}" /nologo /v:q /t:Restore /p:RestorePackagesConfig=true "/p:Configuration=${{ matrix.config || 'Release' }}" "/p:Platform=${{ matrix.platform || 'x64' }}"
+          exit 0
+      - name: Build it
+        if: steps.choose.outputs.go
+        shell: pwsh
+        working-directory: other
+        run: ..\msfastbuild\tests\others.ps1 -Tool ..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\fastbuild\FBuild.exe)" -Solution "${{ matrix.solution }}" -Config '${{ matrix.config || 'Release' }}' -Platform '${{ matrix.platform || 'x64' }}' -Mode '${{ inputs.mode }}' -Logs "$env:RUNNER_TEMP\others-logs"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.choose.outputs.go
+        with:
+          name: logs-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}\others-logs
+            other\msfastbuild-test\build.*
+            !other\msfastbuild-test\*.fdb

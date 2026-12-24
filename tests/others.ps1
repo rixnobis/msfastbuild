@@ -1,0 +1,57 @@
+# Builds a solution of somebody else with msfastbuild, in a fresh checkout. MSBuild and Visual Studio must have nothing left to do.
+# others.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe -Solution FILE [-Config NAME] [-Platform NAME] [-Mode ninja] [-Logs DIR]
+param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [Parameter(Mandatory)][string]$Solution, [string]$Config = 'Release', [string]$Platform = 'x64', [string]$Mode, [string]$Logs = "$env:TEMP\others-logs")
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
+$msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
+$devenv = "$vs\Common7\IDE\devenv.com"
+New-Item -ItemType Directory $Logs -Force | Out-Null
+$script:failed = 0
+
+# Runs a command; $script:new are the outputs it wrote.
+function Written($name, $block) {
+    $start = [DateTime]::UtcNow; Start-Sleep -Milliseconds 100
+    & $block > "$Logs\$name.log" 2>&1
+    $script:rc = $LASTEXITCODE
+    $secs = [int]([DateTime]::UtcNow - $start).TotalSeconds
+    $script:new = @(Get-ChildItem . -Recurse -File -Include *.obj, *.res, *.lib, *.exe, *.dll, *.pch, *.ifc, *.winmd | Where-Object LastWriteTimeUtc -ge $start)
+    $counts = ($new | Group-Object Extension | Sort-Object Name | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', '
+    "== ${name}: rc=$rc, $secs s, written: $(if ($counts) { $counts } else { 'nothing' })"
+}
+function Fail($what) { "FAIL  $what"; $script:failed++ }
+function Show($log, $pattern, $most = 25) {
+    $found = @(Select-String $pattern "$Logs\$log.log" | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique)
+    $found | Select-Object -First $most | ForEach-Object { "      $($_.Substring(0, [Math]::Min(300, $_.Length)))" }
+    if ($found.Count -gt $most) { "      and $($found.Count - $most) more" }
+}
+
+$ext = if ($Mode -match 'ninja') { 'ninja' } else { 'bff' }
+$flags = '-s', $Solution, '-c', $Config, '-f', $Platform, '-o', "msfastbuild-test\build.$ext", '-b', $FBuild
+Written 'first' { & $Tool @flags }
+Show 'first' '^MSBuild asked|^MSBuild builds alone|^Time: |PROBLEM: |^Cache|FBuild: (OK|Error)'
+Show 'first' '^Left to MSBuild'
+Show 'first' '^\s+building .*: '
+Show 'first' '(^|\s|\))(fatal )?error [A-Z]+\d+ ?:' 15
+if ($rc) {
+    Written 'alone' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
+    if ($rc) { 'MSBuild alone fails here too:'; Show 'alone' '(^|\s|\))(fatal )?error [A-Z]+\d+ ?:' 15 } else { Fail 'MSBuild alone can build it' }
+}
+Written 'msbuild' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
+$left = @($new | ForEach-Object FullName)
+# What MSBuild does every time, it does for itself too.
+if ($left) { Written 'msbuild-again' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" } }
+$always = @($new | ForEach-Object FullName)
+$more = @($left | Where-Object { $_ -notin $always })
+if ($more) { Fail "MSBuild built $($more.Count) more"; $more | Select-Object -First 20 | ForEach-Object { "      $_" } }
+Written 'devenv' { & $devenv $Solution /build "$Config|$Platform" }
+$left = @($new | ForEach-Object FullName); $first = Show 'devenv' 'up-to-date'; $first
+if ($left) {
+    Written 'devenv-again' { & $devenv $Solution /build "$Config|$Platform" }
+    Show 'devenv-again' 'up-to-date'
+    $always = @($new | ForEach-Object FullName)
+    $more = @($left | Where-Object { $_ -notin $always })
+    if ($more) { Fail "Visual Studio built $($more.Count) more"; $more | Select-Object -First 20 | ForEach-Object { "      $_" } }
+}
+Written 'again' { & $Tool @flags }
+Show 'again' '^Asking|^Time: '
+if ($script:failed) { "$script:failed failed"; exit 1 }
+'all passed'
