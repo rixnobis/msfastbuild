@@ -1,6 +1,6 @@
 # Builds the test solutions with MSBuild alone and with msfastbuild, and compares what an edit rebuilds.
-# run.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe [-Work DIR]
-param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [string]$Work = "$env:TEMP\msfastbuild-tests")
+# run.ps1 -Tool msfastbuild.exe -FBuild FBuild.exe [-Work DIR] [-Part edits|others]
+param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild, [string]$Work = "$env:TEMP\msfastbuild-tests", [string]$Part)
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
 $msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
 $devenv = "$vs\Common7\IDE\devenv.com"
@@ -35,6 +35,12 @@ $cases = @(
     @{ solution = 'hard'; config = 'Release'; run = 'out\Release\copied.exe', 'out\Release\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'inpch.h', 'sub\same.cc', 'dll.cc', 'add.asm', 'plain.c' }
     @{ solution = 'hard'; config = 'Debug'; run = 'out\Debug\copied.exe', 'out\Debug\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'sub\same.cc' }
 )
+if ($Part -eq 'others') { $cases = @() }
+function End-Tests {
+    Set-Location $PSScriptRoot
+    if ($script:failed) { "$script:failed failed"; exit 1 }
+    'all passed'
+}
 foreach ($case in $cases) {
     $solution = $case.solution; $config = $case.config; $want = @{}; $kind = "$config$(if ($case.clang) { '-clang' })"
     function Start-Case($dir) {
@@ -79,6 +85,8 @@ foreach ($case in $cases) {
         Check 'and got the same answer' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
     }
 }
+
+if ($Part -eq 'edits') { End-Tests; exit }
 
 # One project of a solution, with what it needs.
 foreach ($project in 'app2', 'asm') {
@@ -343,6 +351,4 @@ foreach ($mode in 'slow.bff', 'slow.ninja') {
     Check 'Visual Studio builds the rest' ((VisualStudio 'devenv') -replace ' .*') 'rc=0'
     Check 'the program runs' (& .\x64\Release\slow.exe) $slow
 }
-Set-Location $PSScriptRoot
-if ($script:failed) { "$script:failed failed"; exit 1 }
-'all passed'
+End-Tests

@@ -30,6 +30,24 @@ jobs:
         with:
           name: msfastbuild
           path: out
+
+  # The edits take as long as everything else.
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        vs: [vs2026, vs2022]
+        part: [edits, others]
+    name: test-${{ matrix.vs }}-${{ matrix.part }}
+    runs-on: ${{ matrix.vs == 'vs2022' && 'windows-2022' || 'windows-2025-vs2026' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: msfastbuild
+          path: out
       - name: Get FASTBuild
         shell: pwsh
         run: |
@@ -38,12 +56,12 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\fastbuild.zip" "$env:RUNNER_TEMP\fastbuild"
       - name: Test
         shell: pwsh
-        run: tests\run.ps1 -Tool "$pwd\msfastbuild\bin\Release\net48\msfastbuild.exe" -FBuild "$env:RUNNER_TEMP\fastbuild\FBuild.exe" -Work "$env:RUNNER_TEMP\work"
+        run: tests\run.ps1 -Tool "$pwd\out\msfastbuild.exe" -FBuild "$env:RUNNER_TEMP\fastbuild\FBuild.exe" -Work "$env:RUNNER_TEMP\work" -Part ${{ matrix.part }}
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs
+          name: logs-${{ matrix.vs }}-${{ matrix.part }}
           path: ${{ runner.temp }}\work
 
   paths:
@@ -118,29 +136,6 @@ jobs:
             ${{ runner.temp }}\work\*.xml
 
   # The Visual Studio before.
-  vs2022-build:
-    runs-on: windows-2022
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build
-        run: dotnet build -c Release msfastbuild
-      - name: Get FASTBuild
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile "$env:RUNNER_TEMP\fastbuild.zip"
-          if ((Get-FileHash "$env:RUNNER_TEMP\fastbuild.zip").Hash -ne '65EA2572275CD326116F39047F60008D8F90373AF1EB419C1CF1DE65379321AC') { throw 'Not the FASTBuild we know' }
-          Expand-Archive "$env:RUNNER_TEMP\fastbuild.zip" "$env:RUNNER_TEMP\fastbuild"
-      - name: Test
-        shell: pwsh
-        run: tests\run.ps1 -Tool "$pwd\msfastbuild\bin\Release\net48\msfastbuild.exe" -FBuild "$env:RUNNER_TEMP\fastbuild\FBuild.exe" -Work "$env:RUNNER_TEMP\work"
-      - name: Keep the logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: logs-vs2022
-          path: ${{ runner.temp }}\work
-
   vs2022-extension:
     needs: extension
     runs-on: windows-2022
@@ -164,7 +159,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, paths, extension, vs2022-build, vs2022-extension]
+    needs: [test, paths, extension, vs2022-extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
