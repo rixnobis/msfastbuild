@@ -102,10 +102,12 @@ namespace msfastbuild
 				Console.WriteLine("fbtrack.exe is missing beside msfastbuild.exe.");
 				return null;
 			}
-			string ToolDir = Path.Combine(Here, "fbtrack");
+			// Not beside this program, which may be where nobody can write. A running copy can't be replaced, so each version has its own.
+			string ToolDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "msfastbuild", "fbtrack-" + File.GetLastWriteTimeUtc(Stub).Ticks);
 			Directory.CreateDirectory(ToolDir);
 			foreach (string Tool in Tools.Keys.Concat(new[] { "cl.exe", "link.exe", "lib.exe", "rc.exe", "clang-cl.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe" }).Distinct(StringComparer.OrdinalIgnoreCase))
-				File.Copy(Stub, Path.Combine(ToolDir, Tool), true);
+				if (!File.Exists(Path.Combine(ToolDir, Tool)))
+					File.Copy(Stub, Path.Combine(ToolDir, Tool));
 			return ToolDir;
 		}
 

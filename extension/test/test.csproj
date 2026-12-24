@@ -1,0 +1,16 @@
+<!-- The parts of the extension that don't need Visual Studio, and a picture of its window. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>extensiontest</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\MonitorLog.cs;..\BuildRunner.cs;..\Timeline.cs;..\MonitorView.cs" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

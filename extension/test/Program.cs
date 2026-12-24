@@ -1,0 +1,114 @@
+// extensiontest: tests the log reader and the parser for errors, then
+// extensiontest picture LOG PNG draws the window with a log.
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using msfastbuild.Extension;
+
+static class Program
+{
+	static int Failed;
+
+	static void Check(string What, object Is, object Want)
+	{
+		bool Good = Equals(Convert.ToString(Is), Convert.ToString(Want));
+		Console.WriteLine((Good ? "ok    " : "FAIL  ") + What + (Good ? "" : "\n        is:   " + Is + "\n        want: " + Want));
+		if (!Good) Failed++;
+	}
+
+	[STAThread]
+	static int Main(string[] Args)
+	{
+		if (Args.Length == 3 && Args[0] == "picture") return Picture(Args[1], Args[2]);
+		Logs();
+		Errors();
+		Arguments();
+		Console.WriteLine(Failed == 0 ? "all passed" : Failed + " failed");
+		return Failed == 0 ? 0 : 1;
+	}
+
+	static void Logs()
+	{
+		string Name = Path.GetTempFileName();
+		int Pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+		using (var F = new FileStream(Name, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+		{
+			Action<string> Write = S => { byte[] B = Encoding.Default.GetBytes(S); F.Write(B, 0, B.Length); F.Flush(); };
+			Func<double, string> At = S => (133000000000000000 + (long)(S * 1e7)).ToString();
+			var L = new BuildLog(Name);
+			Check("an empty log", L.Update() + " " + L.Running, "False False");
+			Write(At(0) + " START_BUILD 1 " + Pid + "\n" + At(1) + " START_JOB local \"C:\\a b\\one.obj\" \n" + At(1) + " START_JOB local \"C:\\two.obj\" \n" + At(1.5) + " START_JOB 10.0.0.2 \"C:\\three.obj\" \n" + At(2) + " FINISH_JOB SUCC");
+			Check("half a line is left for later", L.Update() + " " + L.Running + " " + L.Jobs.Count + " " + L.Count(JobState.Running), "True True 3 3");
+			Write("ESS_CACHED local \"C:\\a b\\one.obj\" \"\"\n" + At(2.5) + " START_JOB local \"C:\\four.obj\" \n" + At(3) + " PROGRESS_STATUS 42.500000 \n");
+			L.Update();
+			Check("a free lane is used again", string.Join(" ", L.Workers.Select(w => w.Name + ":" + w.Lanes.Count)), "local:2 10.0.0.2:1");
+			Check("progress", L.Progress, 42.5);
+			Write(At(4) + " FINISH_JOB FAILED local \"C:\\two.obj\" \"two.cc(3): error C2065: 'x'\f\fmore\"\n" + At(4) + " FINISH_JOB SUCCESS 10.0.0.2 \"C:\\three.obj\" \"\"\n");
+			L.Update();
+			Job Two = L.Jobs[1];
+			Check("a failed job", Two.State + " " + Two.Start + " " + Two.End + " " + Two.Messages.Replace("\r\n", "|"), "Failed 1 4 two.cc(3): error C2065: 'x'|more");
+			Check("nothing new", L.Update(), false);
+			Write(At(5) + " STOP_BUILD\n");
+			L.Update();
+			Check("the end", L.Running + " " + L.Length + " " + L.Jobs[3].State + " " + L.Progress, "False 5 Stopped 100");
+			F.SetLength(0);
+			F.Position = 0;
+			Write(At(60) + " START_BUILD 1 999999\n" + At(61) + " START_JOB local \"C:\\new.obj\" \n");
+			L.Update();
+			Check("the next build starts over", L.Jobs.Count + " " + L.Jobs[0].FileName + " " + L.Jobs[0].Start, "1 new.obj 1");
+			L.Update();
+			Check("a killed FBuild", L.Running + " " + L.Jobs[0].State, "False Stopped");
+		}
+		File.Delete(Name);
+	}
+
+	static void Errors()
+	{
+		Func<string, string> P = S =>
+		{
+			Diagnostic D = Diagnostic.Parse(S);
+			return D == null ? "none" : string.Join("|", D.IsError ? "E" : "W", D.File, D.Line, D.Column, D.Code, D.Text, D.Project);
+		};
+		Check("brackets in the path", P(@"C:\a (b)\x.cc(12,5): error C2065: 'y': undeclared identifier [C:\a (b)\p.vcxproj]"), @"E|C:\a (b)\x.cc|12|5|C2065|'y': undeclared identifier|C:\a (b)\p.vcxproj");
+		Check("cl", P(@"  C:\a b\x.cc(12,5): error C2065: 'y': undeclared identifier [C:\a b\p.vcxproj]"), @"E|C:\a b\x.cc|12|5|C2065|'y': undeclared identifier|C:\a b\p.vcxproj");
+		Check("cl by itself", P(@"C:\x.cc(12): fatal error C1083: Cannot open include file: 'z.h': No such file or directory"), "E|C:\\x.cc|12|0|C1083|Cannot open include file: 'z.h': No such file or directory|");
+		Check("link", P(@"main.obj : error LNK2019: unresolved external symbol f referenced in function main [C:\p.vcxproj]"), @"E|main.obj|0|0|LNK2019|unresolved external symbol f referenced in function main|C:\p.vcxproj");
+		Check("a warning", P(@"3>C:\x.cc(7,1): warning C4996: old"), @"W|C:\x.cc|7|1|C4996|old|");
+		Check("MSBuild", P(@"C:\t.targets(313,5): error MSB3073: The command ""x"" exited with code 1. [C:\p.vcxproj]"), @"E|C:\t.targets|313|5|MSB3073|The command ""x"" exited with code 1.|C:\p.vcxproj");
+		Check("no error", P("    0 errors, 1 warning"), "none");
+	}
+
+	static void Arguments()
+	{
+		var R = new BuildRequest { Solution = @"C:\a b\My App.sln", Configuration = "Release MT", Platform = "x64", FBuild = @"C:\f\FBuild.exe", FBuildArguments = "-dist", VisualStudio = @"C:\VS 18\" };
+		Check("where the .bff goes", R.BuildFile, @"C:\a b\.vs\msfastbuild\My_App-Release_MT-x64.bff");
+		Check("arguments", R.Arguments("E"), @"-s ""C:\a b\My App.sln"" -c ""Release MT"" -f x64 -x -o ""C:\a b\.vs\msfastbuild\My_App-Release_MT-x64.bff"" -b C:\f\FBuild.exe --host E -v ""C:\VS 18"" ""-a-monitor -noprogress -dist""");
+	}
+
+	static int Picture(string Log, string Png)
+	{
+		var V = new MonitorView { FileName = Log, Background = Brushes.White };
+		TextElementColor(V);
+		V.Refresh();
+		var S = new Size(1400, 700);
+		V.Measure(S);
+		V.Arrange(new Rect(S));
+		V.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+		var B = new RenderTargetBitmap(1400, 700, 96, 96, PixelFormats.Pbgra32);
+		B.Render(V);
+		var E = new PngBitmapEncoder();
+		E.Frames.Add(BitmapFrame.Create(B));
+		using (FileStream F = File.Create(Png)) E.Save(F);
+		return 0;
+	}
+
+	static void TextElementColor(DependencyObject O)
+	{
+		System.Windows.Documents.TextElement.SetForeground(O, Brushes.Black);
+	}
+}

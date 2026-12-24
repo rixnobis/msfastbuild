@@ -1,0 +1,37 @@
+<!-- Build msfastbuild in Release first; its files go into the package. FBuildDir is where FBuild.exe and its LICENSE.TXT are. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>msfastbuild.Extension</RootNamespace>
+    <AssemblyName>msfastbuild.extension</AssemblyName>
+    <Version>0.1.0</Version>
+    <Description>FASTBuild in Visual Studio</Description>
+    <Copyright>MIT license</Copyright>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <VSSDKBuildToolsAutoSetup>true</VSSDKBuildToolsAutoSetup>
+    <GeneratePkgDefFile>true</GeneratePkgDefFile>
+    <TargetVsixContainerName>msfastbuild.vsix</TargetVsixContainerName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <None Include="source.extension.vsixmanifest" SubType="Designer" />
+    <Reference Include="System.Design" />
+    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.0.31902.203" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.13.1091" PrivateAssets="all" />
+    <VSCTCompile Include="Commands.vsct">
+      <ResourceName>Menus.ctmenu</ResourceName>
+    </VSCTCompile>
+    <Content Include="..\license.txt" VSIXSubPath="." />
+    <Content Include="..\msfastbuild\bin\Release\net48\*.exe;..\msfastbuild\bin\Release\net48\*.dll;..\msfastbuild\bin\Release\net48\*.config" Link="tool\%(Filename)%(Extension)" VSIXSubPath="tool" />
+    <Content Include="$(FBuildDir)\FBuild.exe" Link="tool\FBuild.exe" VSIXSubPath="tool" />
+    <Content Include="$(FBuildDir)\LICENSE.TXT" Link="tool\FASTBuild-LICENSE.txt" VSIXSubPath="tool" />
+  </ItemGroup>
+</Project>

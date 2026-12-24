@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+  <Include href="KnownImageIds.vsct" />
+  <Commands package="PackageGuid">
+    <Groups>
+      <Group guid="CommandSet" id="BuildMenuGroup" priority="0x0050">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_MENU_BUILD" />
+      </Group>
+      <Group guid="CommandSet" id="ProjectMenuGroup" priority="0x0050">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_PROJNODE" />
+      </Group>
+    </Groups>
+    <Buttons>
+      <Button guid="CommandSet" id="BuildSolution" priority="0x0100" type="Button">
+        <Parent guid="CommandSet" id="BuildMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="BuildSolution" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Build Solution with FASTBuild</ButtonText>
+          <LocCanonicalName>.FASTBuild.BuildSolution</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="CommandSet" id="BuildProject" priority="0x0110" type="Button">
+        <Parent guid="CommandSet" id="BuildMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="BuildSelection" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <CommandFlag>TextChanges</CommandFlag>
+        <Strings>
+          <ButtonText>Build Project with FASTBuild</ButtonText>
+          <LocCanonicalName>.FASTBuild.BuildProject</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="CommandSet" id="Cancel" priority="0x0120" type="Button">
+        <Parent guid="CommandSet" id="BuildMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="Stop" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Cancel FASTBuild</ButtonText>
+          <LocCanonicalName>.FASTBuild.Cancel</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="CommandSet" id="Monitor" priority="0x0130" type="Button">
+        <Parent guid="CommandSet" id="BuildMenuGroup" />
+        <Icon guid="ImageCatalogGuid" id="GanttChart" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>FASTBuild Window</ButtonText>
+          <LocCanonicalName>.FASTBuild.Window</LocCanonicalName>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+  <CommandPlacements>
+    <CommandPlacement guid="CommandSet" id="BuildProject" priority="0x0100">
+      <Parent guid="CommandSet" id="ProjectMenuGroup" />
+    </CommandPlacement>
+    <CommandPlacement guid="CommandSet" id="Monitor" priority="0x0800">
+      <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1" />
+    </CommandPlacement>
+  </CommandPlacements>
+  <VisibilityConstraints>
+    <VisibilityItem guid="CommandSet" id="BuildSolution" context="CppSolution" />
+    <VisibilityItem guid="CommandSet" id="BuildProject" context="CppSolution" />
+  </VisibilityConstraints>
+  <Symbols>
+    <GuidSymbol name="PackageGuid" value="{c92c501f-b554-49b9-a4d6-fd66c4f7cdd2}" />
+    <GuidSymbol name="CppSolution" value="{d8b13472-9230-4e83-92a1-d584d34e635c}" />
+    <GuidSymbol name="CommandSet" value="{90b01735-37c4-401a-ac35-b4f321461b95}">
+      <IDSymbol name="BuildMenuGroup" value="0x1010" />
+      <IDSymbol name="ProjectMenuGroup" value="0x1020" />
+      <IDSymbol name="BuildSolution" value="0x0100" />
+      <IDSymbol name="BuildProject" value="0x0101" />
+      <IDSymbol name="Cancel" value="0x0102" />
+      <IDSymbol name="Monitor" value="0x0103" />
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>

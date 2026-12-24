@@ -1,0 +1,299 @@
+// Package.cs - the commands in Visual Studio.
+//
+// A build is msfastbuild first and then Visual Studio's own command. When msfastbuild did everything, that finds nothing to do;
+// when something went wrong with it, Visual Studio builds as if there were no extension.
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.Design;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using EnvDTE;
+using EnvDTE80;
+using Microsoft.VisualStudio;
+using Microsoft.VisualStudio.OLE.Interop;
+using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
+using Task = System.Threading.Tasks.Task;
+
+namespace msfastbuild.Extension
+{
+	[PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
+	[Guid("c92c501f-b554-49b9-a4d6-fd66c4f7cdd2")]
+	[ProvideMenuResource("Menus.ctmenu", 1)]
+	[ProvideToolWindow(typeof(MonitorWindow), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.Outputwindow)]
+	[ProvideOptionPage(typeof(Options), "FASTBuild", "General", 0, 0, true)]
+	[ProvideUIContextRule(CppSolution, "C++ solution", "Cpp", new[] { "Cpp" }, new[] { "SolutionHasProjectCapability:VisualC" })]
+	[ProvideAutoLoad(CppSolution, PackageAutoLoadFlags.BackgroundLoad)]
+	public sealed class FastBuildPackage : AsyncPackage, IOleCommandTarget
+	{
+		const string CppSolution = "d8b13472-9230-4e83-92a1-d584d34e635c";
+		static readonly Guid CommandSet = new Guid("90b01735-37c4-401a-ac35-b4f321461b95");
+		enum Commands { BuildSolution = 0x100, BuildProject, Cancel, Monitor }
+
+		readonly BuildRunner Runner = new BuildRunner();
+		DTE2 Dte;
+		IVsOutputWindowPane RawPane;
+		ErrorListProvider Errors;
+		uint PriorityCookie;
+		bool Building;
+		KeyValuePair<Guid, uint>? PassOn; // The command given back to Visual Studio.
+
+		static string ToolDirectory { get { return Path.Combine(Path.GetDirectoryName(typeof(FastBuildPackage).Assembly.Location), "tool"); } }
+
+		protected override async Task InitializeAsync(CancellationToken Cancellation, IProgress<ServiceProgressData> Progress)
+		{
+			await JoinableTaskFactory.SwitchToMainThreadAsync(Cancellation);
+			Dte = (DTE2)await GetServiceAsync(typeof(DTE));
+			Errors = new ErrorListProvider(this) { ProviderName = "FASTBuild", ProviderGuid = CommandSet };
+
+			var Menu = (OleMenuCommandService)await GetServiceAsync(typeof(IMenuCommandService));
+			Add(Menu, Commands.BuildSolution, () => Build("", BuildInVisualStudio), C => { C.Visible = true; C.Enabled = CanBuild(); });
+			Add(Menu, Commands.BuildProject, () =>
+			{
+				ThreadHelper.ThrowIfNotOnUIThread();
+				Project P = SelectedProject();
+				if (P != null) Build(P.FullName, () => BuildInVisualStudio(P));
+			}, C =>
+			{
+				ThreadHelper.ThrowIfNotOnUIThread();
+				Project P = SelectedProject();
+				C.Visible = true;
+				C.Text = "Build " + (P == null ? "Project" : P.Name) + " with FASTBuild";
+				C.Enabled = P != null && CanBuild();
+			});
+			Add(Menu, Commands.Cancel, Runner.Cancel, C => C.Enabled = Building);
+			Add(Menu, Commands.Monitor, () => ShowMonitor(true), null);
+
+			var Priority = (IVsRegisterPriorityCommandTarget)await GetServiceAsync(typeof(SVsRegisterPriorityCommandTarget));
+			if (Priority != null) Priority.RegisterPriorityCommandTarget(0, this, out PriorityCookie);
+		}
+
+		protected override void Dispose(bool Disposing)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			if (Disposing)
+			{
+				Runner.Cancel();
+				if (Errors != null) Errors.Dispose();
+			}
+			base.Dispose(Disposing);
+		}
+
+		static void Add(OleMenuCommandService Menu, Commands Id, Action Do, Action<OleMenuCommand> Query)
+		{
+			var C = new OleMenuCommand((S, E) => Do(), new CommandID(CommandSet, (int)Id));
+			if (Query != null) C.BeforeQueryStatus += (S, E) => Query(C);
+			Menu.AddCommand(C);
+		}
+
+		bool CanBuild()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			return !Building && Dte.Solution.IsOpen && Dte.Solution.SolutionBuild.BuildState != vsBuildState.vsBuildStateInProgress && Dte.Debugger.CurrentMode == dbgDebugMode.dbgDesignMode;
+		}
+
+		static bool IsCpp(Project P)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			try { return P != null && P.FullName.EndsWith(".vcxproj", StringComparison.OrdinalIgnoreCase); }
+			catch (Exception E) when (E is NotImplementedException || E is COMException) { return false; } // Unloaded, or not a real project.
+		}
+
+		Project SelectedProject()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			try
+			{
+				var Selected = Dte.ActiveSolutionProjects as Array;
+				Project P = Selected == null || Selected.Length == 0 ? null : (Project)Selected.GetValue(0);
+				return IsCpp(P) ? P : null;
+			}
+			catch (COMException) { return null; }
+		}
+
+		MonitorWindow ShowMonitor(bool Activate)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, true);
+			W.View.CancelButton.Click -= CancelClicked;
+			W.View.CancelButton.Click += CancelClicked;
+			W.View.CancelButton.IsEnabled = Building;
+			var Frame = (IVsWindowFrame)W.Frame;
+			ErrorHandler.ThrowOnFailure(Activate ? Frame.Show() : Frame.ShowNoActivate());
+			return W;
+		}
+
+		void CancelClicked(object Sender, EventArgs E)
+		{
+			Runner.Cancel();
+		}
+
+		void Print(string Line)
+		{
+			RawPane.OutputStringThreadSafe(Line + "\r\n");
+		}
+
+		void OpenPane()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			Guid Id = CommandSet;
+			var Window = (IVsOutputWindow)GetService(typeof(SVsOutputWindow));
+			if (RawPane == null)
+			{
+				Window.CreatePane(ref Id, "FASTBuild", 1, 0);
+				ErrorHandler.ThrowOnFailure(Window.GetPane(ref Id, out RawPane));
+			}
+			RawPane.Clear();
+			RawPane.Activate();
+		}
+
+		void Build(string Project, Action Then)
+		{
+			JoinableTaskFactory.RunAsync(() => BuildAsync(Project, Then)).FileAndForget("msfastbuild/build");
+		}
+
+		async Task BuildAsync(string Project, Action Then)
+		{
+			await JoinableTaskFactory.SwitchToMainThreadAsync();
+			if (!CanBuild()) return;
+			var Status = (IVsStatusbar)await GetServiceAsync(typeof(SVsStatusbar));
+			var Set = (Options)GetDialogPage(typeof(Options));
+			bool Pass = true;
+			var Found = new Dictionary<string, Diagnostic>();
+			Building = true;
+			try
+			{
+				Dte.ExecuteCommand("File.SaveAll");
+				Errors.Tasks.Clear();
+				OpenPane();
+				if (Set.ShowWindow) ShowMonitor(false);
+
+				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
+				var R = new BuildRequest { Solution = Dte.Solution.FullName, Project = Project, Configuration = Config.Name, Platform = Config.PlatformName, VisualStudio = InstallDirectory() };
+				Set.Apply(R, Path.Combine(ToolDirectory, "FBuild.exe"));
+				Print("Building " + (Project.Length > 0 ? Path.GetFileNameWithoutExtension(Project) : Path.GetFileNameWithoutExtension(R.Solution)) + ", " + R.Configuration + "|" + R.Platform);
+				Status.SetText("Building with FASTBuild");
+				Stopwatch Time = Stopwatch.StartNew();
+				int Code = await Runner.RunAsync(Path.Combine(ToolDirectory, "msfastbuild.exe"), R, Line =>
+				{
+					Print(Line);
+					Diagnostic D = Diagnostic.Parse(Line);
+					if (D != null) lock (Found) if (!Found.ContainsKey(D.Key) || Found[D.Key].Project.Length == 0) Found[D.Key] = D;
+				});
+				await JoinableTaskFactory.SwitchToMainThreadAsync();
+
+				string Took = " after " + Timeline.TimeText(Time.Elapsed.TotalSeconds);
+				bool Wrong = Code != 0 && Found.Values.Any(d => d.IsError);
+				string Result = Code == 0 ? "FASTBuild is done" + Took : Code == BuildRunner.CancelledExitCode ? "Cancelled" + Took : Wrong ? "Build failed" + Took : "msfastbuild ended with " + Code + Took + ". Visual Studio builds now";
+				Print("");
+				Print(Result + ".");
+				Status.SetText(Result);
+				// Errors in the code were found by the compiler Visual Studio would use, so there is no point in asking again.
+				Pass = Code != BuildRunner.CancelledExitCode && !Wrong;
+				if (!Pass || Found.Count > 0) ShowErrors(Found.Values, Wrong);
+			}
+			catch (Exception E) when (!ErrorHandler.IsCriticalException(E))
+			{
+				await JoinableTaskFactory.SwitchToMainThreadAsync();
+				if (RawPane != null) Print("FASTBuild could not be used, so Visual Studio builds alone: " + E.Message);
+				ActivityLog.LogError("msfastbuild", E.ToString());
+			}
+			finally
+			{
+				Building = false;
+				var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
+				if (W != null) W.View.CancelButton.IsEnabled = false;
+			}
+			if (Pass) Then();
+		}
+
+		string InstallDirectory()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			// ...\Common7\IDE\devenv.exe
+			return Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Dte.FullName), "..", ".."));
+		}
+
+		void BuildInVisualStudio()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			Dte.Solution.SolutionBuild.Build(false);
+		}
+
+		void BuildInVisualStudio(Project P)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
+			Dte.Solution.SolutionBuild.BuildProject(Config.Name + "|" + Config.PlatformName, P.UniqueName, false);
+		}
+
+		void ShowErrors(IEnumerable<Diagnostic> Found, bool Show)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			var Solution = (IVsSolution)GetService(typeof(SVsSolution));
+			Errors.SuspendRefresh();
+			foreach (Diagnostic D in Found)
+			{
+				IVsHierarchy Hierarchy = null;
+				if (D.Project.Length > 0) Solution.GetProjectOfUniqueName(D.Project, out Hierarchy);
+				var T = new ErrorTask
+				{
+					Category = TaskCategory.BuildCompile, ErrorCategory = D.IsError ? TaskErrorCategory.Error : TaskErrorCategory.Warning,
+					Document = D.File, Line = D.Line - 1, Column = Math.Max(0, D.Column - 1), Text = D.Code + ": " + D.Text, HierarchyItem = Hierarchy
+				};
+				T.Navigate += (S, E) =>
+				{
+					if (!File.Exists(T.Document)) return;
+					T.Line++; // Navigate counts from one, the list from zero.
+					Errors.Navigate(T, VSConstants.LOGVIEWID_Code);
+					T.Line--;
+				};
+				Errors.Tasks.Add(T);
+			}
+			Errors.ResumeRefresh();
+			if (Show) Errors.Show();
+		}
+
+		// Visual Studio's commands come through here first.
+
+		int IOleCommandTarget.QueryStatus(ref Guid Group, uint Count, OLECMD[] List, IntPtr Text)
+		{
+			return (int)Microsoft.VisualStudio.OLE.Interop.Constants.OLECMDERR_E_NOTSUPPORTED;
+		}
+
+		int IOleCommandTarget.Exec(ref Guid Group, uint Id, uint Option, IntPtr In, IntPtr Out)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			const int NotMine = (int)Microsoft.VisualStudio.OLE.Interop.Constants.OLECMDERR_E_NOTSUPPORTED;
+			if (Group != VSConstants.GUID_VSStandardCommandSet97) return NotMine;
+			if (Id != (uint)VSConstants.VSStd97CmdID.BuildSln && Id != (uint)VSConstants.VSStd97CmdID.BuildSel && Id != (uint)VSConstants.VSStd97CmdID.Start && Id != (uint)VSConstants.VSStd97CmdID.StartNoDebug) return NotMine;
+			var This = new KeyValuePair<Guid, uint>(Group, Id);
+			bool Mine = !PassOn.Equals(This);
+			PassOn = null;
+			if (!Mine || !((Options)GetDialogPage(typeof(Options))).BeforeVisualStudio) return NotMine;
+			if (Building) return VSConstants.S_OK;
+			if (!CanBuild()) return NotMine;
+
+			string Project = "";
+			if (Id == (uint)VSConstants.VSStd97CmdID.BuildSel)
+			{
+				Project P = SelectedProject();
+				if (P == null) return NotMine;
+				Project = P.FullName;
+			}
+			else if (!UIContext.FromUIContextGuid(new Guid(CppSolution)).IsActive) return NotMine;
+			Build(Project, () =>
+			{
+				ThreadHelper.ThrowIfNotOnUIThread();
+				PassOn = This;
+				Guid Group_ = This.Key;
+				object Nothing = null;
+				((IVsUIShell)GetService(typeof(SVsUIShell))).PostExecCommand(ref Group_, This.Value, (uint)OLECMDEXECOPT.OLECMDEXECOPT_DODEFAULT, ref Nothing);
+			});
+			return VSConstants.S_OK;
+		}
+	}
+}
