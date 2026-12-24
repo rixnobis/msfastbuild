@@ -27,7 +27,7 @@ namespace msfastbuild.Extension
 	[ProvideOptionPage(typeof(Options), "FASTBuild", "General", 0, 0, true)]
 	[ProvideUIContextRule(CppSolution, "C++ solution", "Cpp", new[] { "Cpp" }, new[] { "SolutionHasProjectCapability:VisualC" })]
 	[ProvideAutoLoad(CppSolution, PackageAutoLoadFlags.BackgroundLoad)]
-	public sealed class FastBuildPackage : AsyncPackage, IOleCommandTarget
+	public sealed class FastBuildPackage : AsyncPackage
 	{
 		const string CppSolution = "d8b13472-9230-4e83-92a1-d584d34e635c";
 		static readonly Guid CommandSet = new Guid("90b01735-37c4-401a-ac35-b4f321461b95");
@@ -68,7 +68,7 @@ namespace msfastbuild.Extension
 			Add(Menu, Commands.Monitor, () => ShowMonitor(true), null);
 
 			var Priority = (IVsRegisterPriorityCommandTarget)await GetServiceAsync(typeof(SVsRegisterPriorityCommandTarget));
-			if (Priority != null) Priority.RegisterPriorityCommandTarget(0, this, out PriorityCookie);
+			if (Priority != null) Priority.RegisterPriorityCommandTarget(0, new First { Package = this }, out PriorityCookie);
 		}
 
 		protected override void Dispose(bool Disposing)
@@ -161,16 +161,16 @@ namespace msfastbuild.Extension
 		{
 			await JoinableTaskFactory.SwitchToMainThreadAsync();
 			if (!CanBuild()) return;
-			var Status = (IVsStatusbar)await GetServiceAsync(typeof(SVsStatusbar));
-			var Set = (Options)GetDialogPage(typeof(Options));
 			bool Pass = true;
 			var Found = new Dictionary<string, Diagnostic>();
 			Building = true;
 			try
 			{
-				Dte.ExecuteCommand("File.SaveAll");
-				Errors.Tasks.Clear();
 				OpenPane();
+				Errors.Tasks.Clear();
+				var Status = (IVsStatusbar)await GetServiceAsync(typeof(SVsStatusbar));
+				var Set = (Options)GetDialogPage(typeof(Options));
+				if (Dte.Commands.Item("File.SaveAll").IsAvailable) Dte.ExecuteCommand("File.SaveAll");
 				if (Set.ShowWindow) ShowMonitor(false);
 
 				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
@@ -259,14 +259,24 @@ namespace msfastbuild.Extension
 			if (Show) Errors.Show();
 		}
 
-		// Visual Studio's commands come through here first.
-
-		int IOleCommandTarget.QueryStatus(ref Guid Group, uint Count, OLECMD[] List, IntPtr Text)
+		// Visual Studio's commands come through here first. Not the package itself: that answers for its own commands.
+		sealed class First : IOleCommandTarget
 		{
-			return (int)Microsoft.VisualStudio.OLE.Interop.Constants.OLECMDERR_E_NOTSUPPORTED;
+			public FastBuildPackage Package;
+
+			int IOleCommandTarget.QueryStatus(ref Guid Group, uint Count, OLECMD[] List, IntPtr Text)
+			{
+				return (int)Microsoft.VisualStudio.OLE.Interop.Constants.OLECMDERR_E_NOTSUPPORTED;
+			}
+
+			int IOleCommandTarget.Exec(ref Guid Group, uint Id, uint Option, IntPtr In, IntPtr Out)
+			{
+				ThreadHelper.ThrowIfNotOnUIThread();
+				return Package.Intercept(Group, Id);
+			}
 		}
 
-		int IOleCommandTarget.Exec(ref Guid Group, uint Id, uint Option, IntPtr In, IntPtr Out)
+		int Intercept(Guid Group, uint Id)
 		{
 			ThreadHelper.ThrowIfNotOnUIThread();
 			const int NotMine = (int)Microsoft.VisualStudio.OLE.Interop.Constants.OLECMDERR_E_NOTSUPPORTED;

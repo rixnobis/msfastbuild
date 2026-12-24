@@ -6,7 +6,24 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 New-Item -ItemType Directory $Work -Force | Out-Null
 $script:failed = 0
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-try { Set-DisplayResolution -Width 1600 -Height 1000 -Force } catch { "      the screen stays as it is: $_" }
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class Display {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; public short Spec, Driver, Size, Extra; public int Fields, X, Y, Orientation, Output;
+        public short Color, Duplex, YResolution, TrueType, Collate; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public short LogPixels;
+        public int Bits, Width, Height, Flags, Frequency, A, B, C, D, E, F, G, H; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string Device, int Number, ref Mode M);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref Mode M, int Flags);
+    public static string Set(int Width, int Height) {
+        var M = new Mode(); M.Size = (short)Marshal.SizeOf(typeof(Mode));
+        if (!EnumDisplaySettings(null, -1, ref M)) return "unknown";
+        M.Width = Width; M.Height = Height; M.Fields = 0x180000;
+        return ChangeDisplaySettings(ref M, 0).ToString(); }
+}
+'@
+"      screen: $([Display]::Set(1600, 900)) (0: 1600x900)"
+(New-Object -ComObject Shell.Application).MinimizeAll()
 
 function Check($what, $is, $want) {
     if ("$is" -eq "$want") { "ok    $what" } else { "FAIL  $what`n        is:   $is`n        want: $want"; $script:failed++ }
@@ -61,12 +78,12 @@ function Answer($names) {
     }
 }
 function Start-VisualStudio($solution) {
-    $script:devenv = Start-Process "$vs\Common7\IDE\devenv.exe" "`"$solution`" /nosplash /log `"$Work\ActivityLog.xml`"" -PassThru
+    $script:devenv = Start-Process "$vs\Common7\IDE\devenv.exe" "`"$solution`" /nosplash /log `"$Work\ActivityLog-$([IO.Path]::GetFileNameWithoutExtension($solution)).xml`"" -PassThru
     $script:dte = $null
     for ($k = 0; $k -lt 120 -and -not $script:dte; $k++) { Start-Sleep 1; Answer 'Skip and add accounts later.', 'Skip this for now.', 'Start Visual Studio'; try { $script:dte = [Runtime.InteropServices.Marshal]::GetActiveObject('VisualStudio.DTE.18.0') } catch { } }
     if (-not $script:dte) { Picture 'no-automation'; throw 'Visual Studio gives no automation object' }
     if (-not (Until 180 { $dte.Solution.IsOpen -and $dte.Solution.SolutionBuild.ActiveConfiguration })) { Picture 'no-solution'; throw 'the solution does not open' }
-    T { $dte.MainWindow.WindowState = 1 } # maximized
+    T { $dte.MainWindow.WindowState = 1; $dte.MainWindow.Activate() } # maximized
 }
 function Stop-VisualStudio {
     try { T { $dte.Quit() } } catch { }
