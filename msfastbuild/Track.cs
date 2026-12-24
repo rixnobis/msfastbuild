@@ -65,6 +65,20 @@ namespace msfastbuild
 			return Save(Output, FileLines, Lines);
 		}
 
+		// What each object in it was made from.
+		public static Dictionary<string, List<string>> ReadManifest(string Name)
+		{
+			var Files = new List<string>();
+			var Result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+			foreach (string Line in File.ReadLines(Name))
+			{
+				string[] P = Line.Split('\t');
+				if (P[0] == "F") Files.Add(P[1]);
+				else if (P[0] == "C") Result[P[1]] = P[3].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(d => Files[int.Parse(d)]).ToList();
+			}
+			return Result;
+		}
+
 		static string Save(string Output, StringBuilder Files, StringBuilder Lines)
 		{
 			File.WriteAllText(Output + ".track.txt", Files.ToString() + Lines);

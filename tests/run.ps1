@@ -110,6 +110,15 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'a new #include: nothing left for Visual Studio' (VisualStudio 'include2') 'rc=0'
     Add-Content new.h '// edited'
     Check 'then the new header is edited' (VisualStudio 'include3') 'rc=0 app.exe other.obj'
+    # Gone and back again: what msfastbuild finds is what it found the last time, but Visual Studio has seen something else since.
+    $with = Get-Content other.cc -Raw
+    Set-Content other.cc $with.Replace('#include "new.h"', '') -NoNewline
+    Check 'without the #include' (VisualStudio 'include4') 'rc=0 app.exe other.obj'
+    Set-Content other.cc $with -NoNewline
+    $null = Written 'include5' { & $Tool @flags }
+    Check 'with it again: nothing left for Visual Studio' (VisualStudio 'include6') 'rc=0'
+    Add-Content new.h '// edited again'
+    Check 'and the header is edited again' (VisualStudio 'include7') 'rc=0 app.exe other.obj'
 
     (Get-Content a.cc -Raw).Replace('return A', 'return 1+A') | Set-Content a.cc
     $null = Written 'library' { & $Tool @flags }

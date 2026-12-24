@@ -227,7 +227,7 @@ namespace msfastbuild
 				Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
 			if (O.GenerateOnly)
 				return 0;
-			Record.ForgetCommands(Calls, P, Start);
+			Record.ForgetCommands(Calls, P, Start, Manifest);
 			if (Host.Cancelled)
 			{
 				Host.RemoveUnfinished(P.Steps, Start);

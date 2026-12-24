@@ -77,18 +77,58 @@ namespace msfastbuild
 		}
 
 		// MSBuild only calls the compiler for what is out of date, and an object FASTBuild just made is not. Its tracking files
-		// would never hear of an #include that is new. Without this file it calls the compiler for the whole project.
-		public static void ForgetCommands(string Dir, Plan P, DateTime Start)
+		// would never hear of an #include that is new. Without this file it calls the compiler for the whole project, which takes a
+		// while with many sources, so only when there is something new.
+		public static void ForgetCommands(string Dir, Plan P, DateTime Start, string Manifest)
 		{
+			Dictionary<string, List<string>> Read = Manifest == null ? null : Track.ReadManifest(Manifest);
 			var New = P.Steps.Where(s => s.Kind <= StepKind.Compile && File.Exists(s.Output) && File.GetLastWriteTimeUtc(s.Output) >= Start).ToList();
 			foreach (string List in Directory.GetFiles(Dir, "*.in"))
 			{
 				string[] L = File.ReadLines(List).First().Split('|');
 				string Project = Path.GetDirectoryName(L[1]), Objects = Path.GetFullPath(L[5]), Logs = Path.GetFullPath(L[6]);
-				if (Directory.Exists(Logs) && New.Any(s => Same(s.Directory, Project) || s.Output.StartsWith(Objects, StringComparison.OrdinalIgnoreCase)))
-					foreach (string Name in Directory.GetFiles(Logs, "*.command.1.tlog").Where(n => Same(Path.GetFileName(n).Split('.')[0], "cl") || Same(Path.GetFileName(n).Split('.')[0], "clang-cl")))
+				if (!Directory.Exists(Logs)) continue;
+				Func<Step, bool> IsHere = s => Same(s.Directory, Project) || s.Output.StartsWith(Objects, StringComparison.OrdinalIgnoreCase);
+				List<Step> Here = New.Where(IsHere).ToList();
+				if (Here.Count == 0) continue;
+				// The tracking files name the source, so they can't tell two objects of one source apart.
+				var Sources = new HashSet<string>(Here.Select(s => s.Inputs[0]), StringComparer.OrdinalIgnoreCase);
+				bool Twice = P.Steps.Count(s => s.Kind <= StepKind.Compile && IsHere(s) && Sources.Contains(s.Inputs[0])) > Sources.Count;
+				if (Read == null || Twice || !IsKnown(Logs, Here, Read))
+					foreach (string Name in Directory.GetFiles(Logs, "*.command.1.tlog").Where(IsOfCompiler))
 						File.Delete(Name);
 			}
+		}
+
+		// Whether MSBuild has everything the objects were made from in its tracking files.
+		static bool IsKnown(string Logs, List<Step> Objects, Dictionary<string, List<string>> Read)
+		{
+			var Known = Objects.ToDictionary(s => s.Inputs[0], s => new HashSet<string>(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase); // by source
+			foreach (string Name in Directory.GetFiles(Logs, "*.read.*.tlog").Where(IsOfCompiler))
+			{
+				var Current = new List<HashSet<string>>();
+				foreach (string Line in File.ReadLines(Name))
+				{
+					HashSet<string> Of;
+					if (Line.StartsWith("^"))
+						Current = Line.Substring(1).Split('|').Select(s => Known.TryGetValue(s, out Of) ? Of : null).Where(s => s != null).ToList();
+					else
+						foreach (HashSet<string> C in Current) C.Add(Line);
+				}
+			}
+			// MSBuild leaves out the headers of the compiler and of Windows.
+			string[] Left = new[] { "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432" }.Select(Environment.GetEnvironmentVariable).Where(d => !string.IsNullOrEmpty(d)).Select(d => d + "\\").ToArray();
+			return Objects.All(s =>
+			{
+				List<string> Files;
+				return Read.TryGetValue(s.Output, out Files) && Files.All(f => Known[s.Inputs[0]].Contains(f) || Same(f, s.Inputs[0]) || Left.Any(d => f.StartsWith(d, StringComparison.OrdinalIgnoreCase)));
+			});
+		}
+
+		static bool IsOfCompiler(string Log)
+		{
+			string Tool = Path.GetFileName(Log).Split('.', '-')[0];
+			return Same(Tool, "cl") || Same(Tool, "clang");
 		}
 
 		static bool Same(string A, string B)
