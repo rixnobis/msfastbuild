@@ -38,6 +38,9 @@ static class Program
 			Console.Error.WriteLine("fbtrack : error FBT1: no real " + Self + " in MSFB_MANIFEST");
 			return 1;
 		}
+		if (TrackingDir.Length == 0)
+			foreach (System.Collections.DictionaryEntry V in Environment.GetEnvironmentVariables())
+				if (V.Key.ToString().StartsWith("TRACK", StringComparison.OrdinalIgnoreCase)) Console.WriteLine("  ENV " + V.Key + "=" + V.Value);
 		List<string> Args = Expand(Raw);
 		string Calls = Environment.GetEnvironmentVariable("MSFB_CALLS");
 		if (!string.IsNullOrEmpty(Calls))
@@ -71,6 +74,9 @@ static class Program
 		File.WriteAllLines(Path.Combine(Dir, DateTime.UtcNow.Ticks + "-" + Process.GetCurrentProcess().Id + ".rec"), Lines);
 		return 0;
 	}
+
+	// Where tracker.exe, which starts the tools for MSBuild, was told to put its files.
+	static readonly string TrackingDir = Environment.GetEnvironmentVariable("TRACKER_INTERMEDIATE") ?? "";
 
 	static void LoadManifest(string Name)
 	{
@@ -253,6 +259,7 @@ static class Program
 	// The name the real tool's file has, or one more file beside it, which the MSBuild task merges.
 	static void WriteTracking(string Dir, string Self, string Reads, string Writes)
 	{
+		if (Dir.Length == 0) Dir = TrackingDir;
 		Directory.CreateDirectory(Dir);
 		string Tool = Path.Combine(Dir, Path.GetFileNameWithoutExtension(Self));
 		string Extra = Tool + ".fb" + Process.GetCurrentProcess().Id;

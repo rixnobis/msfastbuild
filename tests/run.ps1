@@ -25,18 +25,20 @@ function Fresh($solution, $dir) {
     Copy-Item "$PSScriptRoot\$solution" "$Work\$dir" -Recurse
     Set-Location "$Work\$dir"
 }
+function UpToDate($log) { Select-String '(\d+) up-to-date' "$log.log" | ForEach-Object { $_.Matches[0].Groups[1].Value } }
 function VisualStudio($log) { Written $log { & $devenv "$solution.sln" /build "$config|x64" } }
 
 $cases = @(
-    @{ solution = 'small'; config = 'Release'; projects = 2; run = 'x64\Release\app.exe'; prints = '7'; edits = 'only a.h', 'other.cc', 'common.h' }
-    @{ solution = 'hard'; config = 'Release'; projects = 7; run = 'out\Release\copied.exe', 'out\Release\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'inpch.h', 'sub\same.cc', 'dll.cc', 'add.asm', 'plain.c' }
-    @{ solution = 'hard'; config = 'Debug'; projects = 7; run = 'out\Debug\copied.exe', 'out\Debug\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'sub\same.cc' }
+    @{ solution = 'small'; config = 'Release'; run = 'x64\Release\app.exe'; prints = '7'; edits = 'only a.h', 'other.cc', 'common.h' }
+    @{ solution = 'hard'; config = 'Release'; run = 'out\Release\copied.exe', 'out\Release\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'inpch.h', 'sub\same.cc', 'dll.cc', 'add.asm', 'plain.c' }
+    @{ solution = 'hard'; config = 'Debug'; run = 'out\Debug\copied.exe', 'out\Debug\app2.exe'; prints = 'hello there 42 43 7 5 8 9 1 1 2 app2 7'; edits = 'gen.in', 'onlyp2.h', 'sub\same.cc' }
 )
 foreach ($case in $cases) {
     $solution = $case.solution; $config = $case.config; $want = @{}
     Fresh $solution "$solution-$config-msbuild"
     $want.first = Written 'first' { & $msbuild "$solution.sln" /m /nologo /nr:false "/p:Configuration=$config" /p:Platform=x64 }
-    $null = VisualStudio 'settle'
+    $null = VisualStudio 'settle'; $null = VisualStudio 'settled'
+    $want.current = UpToDate 'settled'
     foreach ($edit in $case.edits) { Add-Content $edit $(if ($edit -like '*.asm') { '; edited' } else { '// edited' }); $want[$edit] = VisualStudio 'edit' }
 
     foreach ($mode in '-t', '-t -z', '-x', '-x -z') {
@@ -45,10 +47,10 @@ foreach ($case in $cases) {
         $flags = @('-s', "$solution.sln", '-c', $config, '-f', 'x64', '-o', "$solution.bff", '-b', $FBuild, '-a-summary') + ($mode -split ' ')
         Check 'first build makes everything' (Written 'first' { & $Tool @flags }) $want.first
         Select-String '^MSBuild asked|^Left to MSBuild|^MSBuild (links|builds) |  building .*: ' first.log | ForEach-Object { "      $($_.Line.Trim())" }
-        Check 'the programs run' (($case.run | ForEach-Object { & $_ }) -join ' ') $case.prints
+        Check 'the programs run' (($case.run | ForEach-Object { if (Test-Path $_) { & $_ } else { "no $_" } }) -join ' ') $case.prints
         Check 'MSBuild has nothing to do' (Written 'msbuild' { & $msbuild "$solution.sln" /nologo /nr:false "/p:Configuration=$config" /p:Platform=x64 }) 'rc=0'
         Check 'Visual Studio has nothing to do' (VisualStudio 'devenv') 'rc=0'
-        Check 'and knows it without asking MSBuild' (Select-String '(\d+) up-to-date' devenv.log | ForEach-Object { $_.Matches[0].Groups[1].Value }) $case.projects
+        Check 'and knows it without asking MSBuild' (UpToDate 'devenv') $want.current
         foreach ($edit in $case.edits) { Add-Content $edit $(if ($edit -like '*.asm') { '; edited' } else { '// edited' }); Check "edited $edit" (VisualStudio 'edit') $want[$edit] }
         Add-Content $case.edits[1] '// edited again'
         Check 'msfastbuild once more' ((Written 'again' { & $Tool @flags }) -replace ' .*') 'rc=0'

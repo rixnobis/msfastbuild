@@ -1,0 +1,140 @@
+// BffWriter.cs - writes a Plan as a .bff file for FASTBuild.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace msfastbuild
+{
+	public class BffWriter
+	{
+		static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
+		readonly StringBuilder Bff = new StringBuilder();
+		readonly Dictionary<string, string> Compilers = new Dictionary<string, string>(NoCase);
+		readonly Dictionary<string, string> NodeOf = new Dictionary<string, string>(NoCase); // by output file
+		int Count;
+
+		// How FASTBuild names an output: a directory, then prefix, the source's name and the rest.
+		class Naming { public string Dir, Prefix, Extension; }
+
+		public static bool CanWrite(Step S, Plan P)
+		{
+			if (S.Kind != StepKind.Compile && S.Kind != StepKind.Resource || NameOf(S) != null) return true;
+			P.Skipped.Add(S.Output + " is not named after its source");
+			return false;
+		}
+
+		static Naming NameOf(Step S)
+		{
+			string Stem = Path.GetFileNameWithoutExtension(S.Inputs[0]), Name = Path.GetFileName(S.Output);
+			int At = Name.IndexOf(Stem, StringComparison.OrdinalIgnoreCase);
+			return At < 0 ? null : new Naming { Dir = Path.GetDirectoryName(S.Output) + "\\", Prefix = Name.Substring(0, At), Extension = Name.Substring(At + Stem.Length) };
+		}
+
+		public string Write(Plan P)
+		{
+			Bff.Append("Settings\n{\n\t.Environment = { " + string.Join(", ", new[] { "SystemRoot", "TMP", "TEMP" }.Select(n => Text(n + "=" + Environment.GetEnvironmentVariable(n)))) + " }\n}\n\n");
+
+			// An ObjectList is linked whole, so objects used by different programs go into different lists.
+			var UsedBy = new Dictionary<string, string>(NoCase);
+			for (int I = 0; I < P.Steps.Count; I++)
+				if (!P.Steps[I].Compiles)
+					foreach (string Input in P.Steps[I].Inputs.Distinct(NoCase))
+						UsedBy[Input] = (UsedBy.ContainsKey(Input) ? UsedBy[Input] : "") + "," + I;
+
+			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Precompile))
+				WritePrecompile(S);
+			foreach (var Group in P.Steps.Where(s => s.Kind == StepKind.Compile || s.Kind == StepKind.Resource).GroupBy(s =>
+			{
+				Naming N = NameOf(s);
+				return string.Join("\n", Compiler(s), Options(s), N.Dir, N.Prefix, N.Extension, s.Precompiled, UsedBy.ContainsKey(s.Output) ? UsedBy[s.Output] : "");
+			}))
+				WriteObjects(Group.ToList());
+			foreach (Step S in P.Steps.Where(s => !s.Compiles))
+				WriteLink(S);
+			Bff.AppendFormat("Alias('all')\n{{\n\t.Targets = {{ {0} }}\n}}\n", string.Join(",", NodeOf.Values.Distinct().Select(Text)));
+			return Bff.ToString();
+		}
+
+		string NewNode(Step S)
+		{
+			string Node = S.Kind.ToString().ToLowerInvariant() + "_" + Count++;
+			foreach (string O in S.Outputs) NodeOf[O] = Node;
+			return Node;
+		}
+
+		void WritePrecompile(Step S)
+		{
+			string Compiler_ = Compiler(S), Node = NewNode(S);
+			Bff.AppendFormat("ObjectList({0})\n{{\n\t.Compiler = {1}\n\t.PCHInputFile = {2}\n\t.PCHOutputFile = {3}\n\t.PCHOptions = {4}\n\t.CompilerOptions = {5}\n}}\n\n",
+				Text(Node), Text(Compiler_), Text(S.Inputs[0]), Text(S.Precompiled), Text("\"%1\" /Fo\"" + S.Output + "\" " + Options(S)), Text("\"%1\" /Fo\"%2\" /c"));
+		}
+
+		void WriteObjects(List<Step> Steps)
+		{
+			Step S = Steps[0];
+			Naming N = NameOf(S);
+			string Compiler_ = Compiler(S), Node = NewNode(S);
+			foreach (Step Other in Steps) NodeOf[Other.Output] = Node;
+			Bff.AppendFormat("ObjectList({0})\n{{\n\t.Compiler = {1}\n\t.CompilerOptions = {2}\n", Text(Node), Text(Compiler_), Text(S.Kind == StepKind.Resource ? Options(S) + " /fo\"%2\" \"%1\"" : "\"%1\" /Fo\"%2\" " + Options(S)));
+			Bff.AppendFormat("\t.CompilerOutputPath = {0}\n\t.CompilerOutputExtension = {1}\n", Text(N.Dir), Text(N.Extension));
+			if (N.Prefix.Length > 0) Bff.AppendFormat("\t.CompilerOutputPrefix = {0}\n", Text(N.Prefix));
+			if (S.Precompiled != null) Bff.AppendFormat("\t.PCHOutputFile = {0}\n", Text(S.Precompiled));
+			Bff.AppendFormat("\t.CompilerInputFiles = {{ {0} }}\n}}\n\n", string.Join(",\n\t\t", Steps.Select(s => Text(s.Inputs[0]))));
+		}
+
+		void WriteLink(Step S)
+		{
+			// Libraries from elsewhere stay in the options, where FASTBuild finds them too.
+			var Nodes = S.Inputs.Select(i => NodeOf.ContainsKey(i) ? NodeOf[i] : i.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) ? null : i).Where(n => n != null).Distinct(NoCase);
+			var Others = S.Inputs.Where(i => !NodeOf.ContainsKey(i) && i.EndsWith(".lib", StringComparison.OrdinalIgnoreCase)).Concat(S.SystemLibraries);
+			string Inputs = string.Join(", ", Nodes.Select(Text)), Options_ = "\"%1\" /OUT:\"%2\" " + string.Join(" ", S.Options.Concat(Others).Select(Quote)), Node = NewNode(S);
+			if (S.Kind == StepKind.Library)
+			{
+				// FASTBuild wants a compiler here also when the library is made of objects compiled elsewhere.
+				Bff.AppendFormat("Library({0})\n{{\n\t.Compiler = {1}\n\t.CompilerOptions = '\"%1\" /Fo\"%2\" /c'\n\t.CompilerOutputPath = {2}\n", Text(Node), Text(Compilers.Values.First()), Text(Path.GetDirectoryName(S.Output) + "\\"));
+				Bff.AppendFormat("\t.Librarian = {0}\n\t.LibrarianOptions = {1}\n\t.LibrarianOutput = {2}\n\t.LibrarianAdditionalInputs = {{ {3} }}\n", Text(S.Tool), Text(Options_), Text(S.Output), Inputs);
+			}
+			else
+				Bff.AppendFormat("{0}({1})\n{{\n\t.Linker = {2}\n\t.LinkerOptions = {3}\n\t.LinkerOutput = {4}\n\t.Libraries = {{ {5} }}\n", S.Kind == StepKind.Dll ? "DLL" : "Executable", Text(Node), Text(S.Tool), Text(Options_), Text(S.Output), Inputs);
+			Bff.AppendFormat("\t.Environment = {{ {0} }}\n}}\n\n", string.Join(", ", S.Environment.Select(Text)));
+		}
+
+		string Compiler(Step S)
+		{
+			string Env = string.Join(",\n\t\t", S.Environment.Select(Text)), Key = S.Tool + "\n" + Env, Name;
+			if (Compilers.TryGetValue(Key, out Name))
+				return Name;
+			Compilers[Key] = Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + Compilers.Count;
+			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}}}\n\n", Name, Text(S.Tool), Env, msfastbuild.CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
+			return Name;
+		}
+
+		// A worker compiles preprocessed text, whose name doesn't tell the language.
+		static string Options(Step S)
+		{
+			string Result = string.Join(" ", S.Options.Select(Quote));
+			if (S.Kind == StepKind.Resource || S.Options.Any(o => o.Length == 3 && (o.EndsWith("TP") || o.EndsWith("TC")))) return Result;
+			return Result + (Path.GetExtension(S.Inputs[0]).ToLowerInvariant() == ".c" ? " /TC" : " /TP");
+		}
+
+		public static string Escape(string S)
+		{
+			return S.Replace("^", "^^").Replace("'", "^'").Replace("$", "^$");
+		}
+
+		static string Text(string S)
+		{
+			return "'" + Escape(S) + "'";
+		}
+
+		// FASTBuild takes every \" for an escaped quote, also after another backslash.
+		static string Quote(string Arg)
+		{
+			if (Arg.Length > 0 && Arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return Arg;
+			if (Arg.EndsWith("\\")) Arg = Arg.TrimEnd('\\') + "/";
+			return "\"" + Arg.Replace("\"", "\\\"") + "\"";
+		}
+	}
+}

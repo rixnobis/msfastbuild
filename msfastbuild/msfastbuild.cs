@@ -401,8 +401,24 @@ namespace msfastbuild
 			Directory.CreateDirectory(Calls);
 			// A step that fails here gets its second chance in the last pass.
 			Track.RunMSBuild(null, Calls, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform);
-			if (!Record.Write(Calls, BFFOutputFilePath, CommandLineOptions.Z7))
+			Plan P = Record.Read(Calls, CommandLineOptions.Z7);
+			int Before = P.Steps.Count;
+			P.Steps.RemoveAll(s => !BffWriter.CanWrite(s, P));
+			if (P.Steps.Count < Before)
+				P.Settle();
+			P.Report();
+			if (P.Steps.Count == 0)
 				return Track.RunMSBuild(null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+			string Bff = new BffWriter().Write(P);
+			if (!string.IsNullOrEmpty(CommandLineOptions.Drive))
+			{
+				if (!DriveMap.Mount(CommandLineOptions.Drive, BFFOutputFilePath))
+					return 1;
+				Bff = DriveMap.ToDrive(Bff, BffWriter.Escape);
+			}
+			// Unchanged text keeps its time, or FASTBuild would read it again.
+			if (!File.Exists(BFFOutputFilePath) || File.ReadAllText(BFFOutputFilePath) != Bff)
+				File.WriteAllText(BFFOutputFilePath, Bff);
 			if (CommandLineOptions.GenerateOnly)
 				return 0;
 			// An error stops nothing: MSBuild builds what is missing and reports what is really wrong.

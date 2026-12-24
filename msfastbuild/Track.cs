@@ -113,11 +113,13 @@ namespace msfastbuild
 				Object = null;
 			};
 
+			var Kept = new StringBuilder(); // For a look when something is rebuilt for no visible reason.
 			using (Process P = Process.Start(Info))
 			{
 				string Line;
 				while ((Line = P.StandardOutput.ReadLine()) != null)
 				{
+					Kept.Append(Line + "\n");
 					string Text = Line.TrimStart(' ');
 					int Indent = Line.Length - Text.Length;
 					int Space = Text.IndexOf(' ');
@@ -166,6 +168,7 @@ namespace msfastbuild
 					return -1;
 				}
 			}
+			File.WriteAllText(BffPath + ".deps.txt", Kept.ToString());
 			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
 			return Count;
 		}
