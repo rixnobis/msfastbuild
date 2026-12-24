@@ -1,92 +1,81 @@
-![msfastbuild example image](http://liam.flookes.com/msfastbuild.png "msfastbuild example")
+# msfastbuild
 
-*** Archived ***
+msfastbuild builds Visual Studio solutions with [FASTBuild](https://fastbuild.org), without changing the solution or writing a FASTBuild script by hand. It reads the `.sln` and `.vcxproj` files, writes the `.bff` file FASTBuild needs, runs it, and then leaves Visual Studio in a state where F5 rebuilds only what you edit. That gets you FASTBuild's caching and distribution and still a normal Visual Studio project to work in.
 
-msfastbuild is a utility to make it easier to use [FASTBuild](https://github.com/fastbuild/fastbuild) with Visual Studio 2015 vcxproj and solution files. The goal is to be able to take advantage of FASTBuild's nifty caching and distribution without needing to hack out a bff file (FASTBuild's build file format) as it can be confusing at first and annoying if it's not your project or you already have everything in your project files.
+It started as [liamkf/msfastbuild](https://github.com/liamkf/msfastbuild) by Liam Flookes and Yassine Riahi, who wrote it for Visual Studio 2015 and stopped working on it in 2022. This is its continuation for current versions of Visual Studio, under the same MIT license. It is developed against Visual Studio 2026; the largest solution it is used on, [PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux), has 53 projects and about 1240 object files.
 
-The bff file it generates can also be a good starting point for a custom made bff file. msfastbuild hashes the Visual Studio projects so it will only regenerate the bff file if things change and can take advantage of FASTBuild's speedy 'nothing to build' checks.
+## Getting started
 
-It's a work in progress, but it has been used successfully for many Visual Studio 2015 projects. It runs from the command line, or from inside Visual Studio as an External Tools entry (below).
+You need:
 
-## This fork
+- Windows with Visual Studio 2017 or later and its C++ tools. Only Visual Studio 2026 is tested.
+- `FBuild.exe` from [FASTBuild](https://fastbuild.org/docs/download.html), on the PATH or given with `-b`. Version 1.15 is tested.
+- The .NET SDK, to build msfastbuild: `dotnet build -c Release msfastbuild`. The result is in `msfastbuild\bin\Release\net48`; keep the files there together.
 
-This fork drives the MSBuild and CPPTasks of the newest installed Visual Studio (tested with Visual Studio 2026 / 18, v145 toolset) through MSBuildLocator. It builds with the .NET SDK (`dotnet build -c Release msfastbuild`) and runs on .NET Framework 4.8. Other changes:
+Then, for the Release x64 configuration of a solution:
 
-- `-o <file.bff>` writes the whole solution into one bff, so FASTBuild schedules every project at once instead of one project after another. Static library references become `.Libraries` dependencies of the executables that reference them.
-- Solution configuration mappings (ActiveCfg) are honored per project.
-- Tool paths come from the project's ExecutablePath, so the VS 2017+ `Tools\MSVC\<version>\bin\Host*` layout works. ClangCl projects use `clang-cl.exe` with `.CompilerFamily = 'clang-cl'`.
-- `/MP` is dropped, relative paths in compiler and linker options are rooted at the project directory, and an ObjectFileName of the form `$(IntDir)prefix_%(Filename).obj` maps to `.CompilerOutputPrefix`.
-- `-t` (with `-o`) makes F5 and MSBuild see the FASTBuild as their own build, see "Visual Studio usage".
-- `-z` compiles with `/Z7` instead of `/Zi`, which FASTBuild needs to cache an object.
-- `-d R` (with `-o` and `-z`) builds the checkout under drive letter R, mapped with `subst`. FASTBuild's cache only hits where all paths are the same; this makes them the same in every folder and on every machine. The mapping stays, as the debug information names it.
-- `-v 18` picks a Visual Studio major version. The VSIX is gone.
-- With `-o` and `-t`, whatever FASTBuild can't build is left to MSBuild, which runs after it. A project with a custom build step (or MIDL, C++ modules, C++/CLI) goes to MSBuild whole, and so does everything that depends on one that may generate headers. With assembler files or a pre-link event, FASTBuild still compiles the C++ and MSBuild links. The output names each such project and the reason. CMake's own step for running CMake again doesn't count. Without `-t` such a project is an error.
-- Targets that NuGet packages add (copying DLLs next to the executable, for instance) are not run.
+    msfastbuild -s MySolution.sln -c Release -f x64 -o MySolution-release.bff -t
 
-## Setup
+`-o` puts every project into one `.bff` file, so FASTBuild schedules the whole solution at once. `-t` prepares the next build in Visual Studio, see below. Without `-o`, FASTBuild runs once for each project, one after another.
 
-To use msfastbuild you need Visual Studio 2017 or later installed (tested with 2026). MSBuildLocator finds it through vswhere.
+## In Visual Studio
 
-You need the [FBuild.exe](http://fastbuild.org/docs/download.html) either somewhere in your path, or to specify where it is using the -b argument on the commandline.
-
-By default msfastbuild passes -dist to FASTBuild. This can be overridden with the -a option.
-
-## Visual Studio usage
-
-Add one External Tools entry per configuration you build (Tools > External Tools > Add):
+Add one entry under Tools > External Tools for each configuration you build, as External Tools can't tell which one is active:
 
 - Command: the path to `msfastbuild.exe`
 - Arguments: `-s "$(SolutionDir)$(SolutionFileName)" -o "$(SolutionDir)fbuild-debug.bff" -t -c Debug -f x64 -a"-dist -ide"`
 - Initial directory: `$(SolutionDir)`
 - Use Output window: checked
 
-`-ide` makes FASTBuild print errors in the form Visual Studio parses, so they are clickable in the Output window. External Tools has no macro for the active configuration, hence one entry per configuration.
+`-ide` makes FASTBuild print errors so that you can click them in the Output window.
 
-With `-t`, F5 or Build after that finds every project up to date, and after an edit rebuilds only what the edit touches. MSBuild decides this from tracking files that it writes while it runs the tools, so after FASTBuild is done msfastbuild runs MSBuild once with `fbtrack.exe` in place of the compiler, linker, librarian and resource compiler. For each output FASTBuild made, and that is newer than its inputs, `fbtrack` reports what was read and written and leaves the file alone. Anything else goes to the real tool, so MSBuild finishes what FASTBuild did not build. On a solution of 53 projects and 1237 objects this takes about 13 seconds.
+### F5 after a FASTBuild
 
-Files compiled with a precompiled header go to the real compiler, as FASTBuild does not list what the header includes. `-t` has not been tried with ClangCl or `-u`.
+Visual Studio decides what is up to date from tracking files that MSBuild writes while it runs the tools. FASTBuild doesn't write them, so without `-t` the next F5 rebuilds everything.
 
-Without `-t`, MSBuild rebuilds everything on F5. To start the debugger on what msfastbuild built instead, set Tools > Options > Projects and Solutions > Build and Run > "On Run, when projects are out of date" to "Never build".
+With `-t`, msfastbuild runs MSBuild once after FASTBuild, with `fbtrack.exe` in place of the compiler, linker, librarian and resource compiler. For each output that FASTBuild made and that is newer than its inputs, `fbtrack` reports what was read and written and leaves the file alone. For anything else it runs the real tool. MSBuild writes its own tracking files on the way, and F5 then rebuilds only what an edit touches. On PCSX-Redux this step takes about 14 seconds.
 
-## Command line usage
+Files that use a precompiled header go to the real compiler in this step, as FASTBuild doesn't list what the header includes. `-t` has not been tried with ClangCl or `-u`.
 
-If you were building say... SDL with the following command line:
+If you don't use `-t`, you can still start the debugger on what FASTBuild built: set Tools > Options > Projects and Solutions > Build and Run > "On Run, when projects are out of date" to "Never build".
 
-`$>msbuild SDL.sln /p:Configuration=Debug;Platform=Win32`
+## Options
 
-with msfastbuild you would build with:
+| Option | Meaning |
+|---|---|
+| `-s FILE` | The solution. |
+| `-p FILE` | One project, alone or with `-s`, instead of the whole solution. |
+| `-c NAME`, `-f NAME` | Configuration and platform. Default: `Debug` and `Win32`. |
+| `-o FILE` | Write all projects into this one `.bff` file. |
+| `-t` | With `-o`: let MSBuild write its tracking files afterwards. |
+| `-z` | Compile with `/Z7` where the project asks for `/Zi` or `/ZI`. FASTBuild can only cache objects that hold their own debug information. |
+| `-a"ARGS"` | Arguments for FASTBuild. Default: `-dist`. For the cache, use `-a"-cache"` together with `-z`. |
+| `-b FILE` | Path of `FBuild.exe`. |
+| `-g` | Write the `.bff` file and stop. |
+| `-u` | Combine source files into unity files. Not every project compiles that way. |
+| `-v NUMBER` | Major version of Visual Studio, for instance `18`. Default: the newest one installed. |
 
-`$>msfastbuild -s ./SDL.sln -c Debug -f Win32`
+A value can follow its option directly. For one that starts with a dash, do it that way: `-a"-dist -ide"`.
 
-To select only one project in the solution and provide different FASTBuild arguments:
+## What works
 
-`$>msfastbuild -s ./SDL.sln -p ./SDLMain/SDLMain.vcxproj -c Debug -f Win32 -a"-dist -ide"`
+- Projects with different configurations in one solution configuration, as set in the Configuration Manager.
+- ClangCl and MSVC projects in the same solution.
+- Resource files and manifests.
+- DLLs that NuGet packages place next to the program.
+- Distributed builds. The Windows worker of FASTBuild also runs under Wine on Linux.
 
-## Quirks
+Precompiled headers, unity files and build events are supported, but this version has no tests for them yet.
 
-Some of these may be addressed as time goes by:
+## What doesn't
 
-- You need Visual Studio 2015 R3 installed, even if you're building against the 2013 tools. Things requiring 2012 tools do not build correctly. They could build without a huge amount of work, it just hasn't been done.
-- Pre-link build events need `-t` (MSBuild runs them and links): I don't see a good way to inject it into the BFF without modifying FASTBuild.
-- The "Use Library Dependency Inputs" option for project dependencies is not supported. For the most part everything will still build, but /INCREMENTAL linking will not be as effective if you are changing the libraries frequently.
-- The AssemblerListingLocation option for compiling is not supported, remote builders complain.
-- The DesigntimePreprocessorDefinitions option for resource compiling is not supported.
-- ProfileGuidedDatabase linking option is not supported as it was parsing strangely, and I think may require checking the global solution settings.
-- There's a lot of weird vcxproj/solutions doing weird things I'm not handling correctly.
+- Projects with custom build steps, MASM, NASM or ARM assembler files are refused with an error.
+- Pre-link events, MIDL files and C++ modules are ignored.
+- "Use Library Dependency Inputs", `AssemblerListingLocation`, `DesigntimePreprocessorDefinitions` and `ProfileGuidedDatabase` are ignored.
+- Object files need names made from the source file's name, with an optional prefix.
 
-## Buildable projects
+If a solution doesn't build, please [open an issue](https://github.com/rixnobis/msfastbuild/issues) with the output of msfastbuild and, if you can share it, the project file.
 
-Some of these were modified to use VS2015:
+## License
 
-- SDL2
-- Zlib
-- LZ4
-- Doom3
-- Beegame (which is mine... :))
-- Handmade Quake
-- Gross middleware
-- cocos2d-x, required moving the prelink event to prebuild... which seemed fine, and adjusting some "int/\*bool\*/param" type constructs which preprocess oddly
-
-## No longer being updated or supported.
-
-There remains a lot of room for improvement, however I currently have no current plans (as of November 2022) to update this to support later versions of Visual Studio. There have been many promising forks looking to add support for later versions that interested parties may want to peruse!
+MIT, see [license.txt](license.txt). Copyright of the original: Known Shippable (Yassine Riahi and Liam Flookes).

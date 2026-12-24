@@ -1,0 +1,60 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v[1-9]*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: dotnet build -c Release msfastbuild
+      - name: Get FASTBuild
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile "$env:RUNNER_TEMP\fastbuild.zip"
+          Expand-Archive "$env:RUNNER_TEMP\fastbuild.zip" "$env:RUNNER_TEMP\fastbuild"
+      - name: Test
+        shell: pwsh
+        run: tests\run.ps1 -Tool "$pwd\msfastbuild\bin\Release\net48\msfastbuild.exe" -FBuild "$env:RUNNER_TEMP\fastbuild\FBuild.exe" -Work "$env:RUNNER_TEMP\work"
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: ${{ runner.temp }}\work
+      - name: Collect the files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item msfastbuild\bin\Release\net48\*.exe, msfastbuild\bin\Release\net48\*.dll, msfastbuild\bin\Release\net48\*.config, license.txt, README.md out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msfastbuild
+          path: out
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: msfastbuild
+          path: msfastbuild
+      - name: Draft a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -r "msfastbuild-$GITHUB_REF_NAME.zip" msfastbuild
+          gh release create "$GITHUB_REF_NAME" "msfastbuild-$GITHUB_REF_NAME.zip" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "msfastbuild $GITHUB_REF_NAME" --generate-notes
