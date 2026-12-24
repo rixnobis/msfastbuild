@@ -354,7 +354,8 @@ namespace msfastbuild
 					Forced = Value;
 					continue;
 				}
-				if (Value.Length > 0) Value = Rooted(C, Value);
+				// CMake can write "/external:I" twice in a row, and the compiler then takes the second for a directory.
+				if (Value.Length > 0 && !(Apart && IsOption(Value) && Value.LastIndexOf(':') > 1)) Value = Rooted(C, Value);
 				if (Name == "Fp") Fp = Value;
 				if (Name == "Fd" && Z7 && Value.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) Track.Pdbs[Value] = C.Real;
 				string Start = A.Substring(0, 1 + Name.Length) + (A.Length > 1 + Name.Length && A[1 + Name.Length] == ':' ? ":" : "");
@@ -452,6 +453,7 @@ namespace msfastbuild
 				}
 				string Upper = A.ToUpperInvariant();
 				if (Upper.StartsWith("/ERRORREPORT")) continue;
+				if (Upper == "/WINMD:ONLY" || Upper == "-WINMD:ONLY") throw new NotSupportedException(A + " in " + C.Cwd); // Makes no program.
 				if (Upper == "/DLL" || Upper == "-DLL") S.Kind = StepKind.Dll;
 				string Name = LinkPaths.FirstOrDefault(n => string.Compare(A, 1, n, 0, n.Length, StringComparison.OrdinalIgnoreCase) == 0);
 				if (Name == null) { S.Options.Add(A); continue; }

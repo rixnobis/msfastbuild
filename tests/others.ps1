@@ -18,6 +18,7 @@ function Written($name, $block) {
     $counts = ($new | Group-Object Extension | Sort-Object Name | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', '
     "== ${name}: rc=$rc, $secs s, written: $(if ($counts) { $counts } else { 'nothing' })"
 }
+function Everything { Get-ChildItem . -Recurse -File -Force -Exclude *.tlog, *.lastbuildstate, *.recipe, *.ipdb, *.iobj, *.ilk | Where-Object FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' | ForEach-Object { $_.FullName.Substring("$pwd".Length) } | Sort-Object }
 function Fail($what) { "FAIL  $what"; $script:failed++ }
 function Show($log, $pattern, $most = 25) {
     $found = @(Select-String $pattern "$Logs\$log.log" | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique)
@@ -34,6 +35,7 @@ if ($Compare) {
     Written 'reference' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
     Written 'reference-again' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
     robocopy . "$Logs\reference" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
+    Everything > "$Logs\files-reference.txt"
     robocopy $aside . /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     "      and put back: $(@(Get-ChildItem . -Recurse -File -Include *.obj, *.tlog).Count) objects and tracking files left"
 }
@@ -53,6 +55,12 @@ if ($left) { Written 'msbuild-again' { & $msbuild $Solution /m /nologo /nr:false
 $always = @($new | ForEach-Object FullName)
 $more = @($left | Where-Object { $_ -notin $always })
 if ($more) { Fail "MSBuild built $($more.Count) more"; $more | Select-Object -First 20 | ForEach-Object { "      $_" } }
+if ($Compare) {
+    Everything > "$Logs\files-ours.txt"
+    # Tracking files have other names for each process, and some files are only there while something is unfinished.
+    $lost = @(Compare-Object (Get-Content "$Logs\files-reference.txt") (Get-Content "$Logs\files-ours.txt") | Where-Object SideIndicator -eq '<=' | ForEach-Object InputObject)
+    if ($lost) { Fail "$($lost.Count) files that MSBuild makes are missing"; $lost | Select-Object -First 25 | ForEach-Object { "      $_" } }
+}
 if ($Compare) { robocopy . "$Logs\ours" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null; & "$PSScriptRoot\tlogs.ps1" -Want "$Logs\reference" -Have "$Logs\ours"; if ($LASTEXITCODE) { $script:failed++ } }
 Written 'devenv' { & $devenv $Solution /build "$Config|$Platform" }
 $left = @($new | ForEach-Object FullName); $first = Show 'devenv' 'up-to-date'; $first

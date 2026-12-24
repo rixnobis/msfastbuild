@@ -45,6 +45,8 @@ public static class Tlogs {
         if (F.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase) || F.IndexOf(@"\VC\TOOLS\MSVC\", StringComparison.OrdinalIgnoreCase) > 0 && F.IndexOf(@"\BIN\", StringComparison.OrdinalIgnoreCase) > 0) return false;
         return !F.StartsWith(Windows, StringComparison.OrdinalIgnoreCase) && !F.StartsWith(Temp, StringComparison.OrdinalIgnoreCase);
     }
+    // What the same tool wrote in the same project: a compiler that makes a precompiled header also reads it.
+    static string OwnWrites(string Key) { string[] K = Key.Split('<'); return "write<" + K[1] + "<" + K[2] + "<"; }
     public static string[] Missing(Dictionary<string, HashSet<string>> Want, Dictionary<string, HashSet<string>> Have) {
         var R = new List<string>();
         // For a source that others include, MSBuild also lists what those read.
@@ -53,7 +55,7 @@ public static class Tlogs {
             HashSet<string> H;
             if (W.Key.StartsWith("read<cl") && Included.Contains(W.Key.Split('<')[3])) continue;
             if (!Have.TryGetValue(W.Key, out H)) { R.Add("entry\t" + W.Key + "\t" + W.Value.Count); continue; }
-            foreach (string F in W.Value) if (!H.Contains(F) && Counts(F)) R.Add("file\t" + W.Key + "\t" + F);
+            foreach (string F in W.Value) if (!H.Contains(F) && Counts(F) && !(F.EndsWith(".pch", StringComparison.OrdinalIgnoreCase) && W.Key.StartsWith("read") && Want.ContainsKey(OwnWrites(W.Key)) && Want[OwnWrites(W.Key)].Contains(F))) R.Add("file\t" + W.Key + "\t" + F);
         }
         return R.ToArray();
     }

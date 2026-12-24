@@ -271,6 +271,8 @@ static class Program
 		string Out = Args.LastOrDefault(a => IsOption(a, "OUT:"));
 		if (Out == null)
 			return Run(Real, Raw);
+		if (Args.Any(a => NoCase.Equals(a.TrimStart('/', '-'), "WINMD:ONLY")))
+			return Run(Real, Raw); // Doesn't make what /OUT says.
 		string Output = Path.GetFullPath(Out.Substring(5).Trim('"'));
 		string[] LibDirs = Args.Where(a => IsOption(a, "LIBPATH:")).Select(a => a.Substring(9).Trim('"'))
 			.Concat((Environment.GetEnvironmentVariable("LIB") ?? "").Split(';')).Where(d => d.Length > 0).ToArray();
@@ -283,6 +285,9 @@ static class Program
 			else if (IsOption(Arg, "WHOLEARCHIVE:")) Name = Arg.Substring(14).Trim('"');
 			else if (IsOption(Arg, "DEFAULTLIB:")) Name = Arg.Substring(12).Trim('"');
 			else if (IsOption(Arg, "ORDER:@")) Name = Arg.Substring(8).Trim('"');
+			else if (IsOption(Arg, "SOURCELINK:")) Name = Arg.Substring(12).Trim('"');
+			else if (IsOption(Arg, "NATVIS:")) Name = Arg.Substring(8).Trim('"');
+			else if (IsOption(Arg, "STUB:")) Name = Arg.Substring(6).Trim('"');
 			else if (Arg.Length == 0 || Arg[0] == '/' || Arg[0] == '-') continue;
 			else if (Arg.IndexOfAny(new[] { '*', '?' }) >= 0)
 			{
