@@ -42,6 +42,7 @@ if ($Compare) {
 Written 'first' { & $Tool @flags }
 Show 'first' '^MSBuild asked|^MSBuild builds alone|^Time: |PROBLEM: |^Cache|FBuild: (OK|Error)'
 Show 'first' '^Left to MSBuild'
+if (Select-String '^MSBuild builds alone' "$Logs\first.log") { Fail 'msfastbuild gave up' }
 Show 'first' '^\s+building .*: '
 Show 'first' '(^|\s|\))(fatal )?error [A-Z]+\d+ ?:' 15
 if ($rc) {
