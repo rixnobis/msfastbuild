@@ -125,6 +125,7 @@ static class Program
 
 		// One entry per source.
 		StopTracking();
+		MakePdb(Real, Args);
 		foreach (var Group in Done.GroupBy(d => Objects[d.Value].TLogDir, NoCase))
 		{
 			StringBuilder Reads = new StringBuilder(), Writes = new StringBuilder();
@@ -139,6 +140,36 @@ static class Program
 			WriteTracking(Group.Key, Self, Reads.ToString(), Writes.ToString());
 		}
 		return Result;
+	}
+
+	// Built with /Z7 (msfastbuild -z), the objects hold their own debug information and the .pdb that MSBuild's
+	// /Zi names is never written. MSBuild lists it as an output, so an empty but valid one is made.
+	static void MakePdb(string Real, List<string> Args)
+	{
+		string Fd = Args.LastOrDefault(a => a.StartsWith("/Fd", StringComparison.Ordinal));
+		if (Fd == null || !Args.Any(a => string.Equals(a, "/Zi", StringComparison.OrdinalIgnoreCase))) return;
+		string Pdb = Path.GetFullPath(Fd.Substring(3).TrimStart(':').Trim('"'));
+		if (File.Exists(Pdb) || Pdb.EndsWith("\\")) return;
+		string Dir = Path.Combine(Path.GetTempPath(), "fbtrack" + Process.GetCurrentProcess().Id);
+		Directory.CreateDirectory(Dir);
+		Directory.CreateDirectory(Path.GetDirectoryName(Pdb));
+		try
+		{
+			string Source = Path.Combine(Dir, "empty.cpp");
+			File.WriteAllText(Source, "");
+			var Info = new ProcessStartInfo(Real, "/nologo /c /Zi /FS " + Quote("/Fd" + Pdb) + " " + Quote("/Fo" + Path.Combine(Dir, "empty.obj")) + " " + Quote(Source));
+			Info.UseShellExecute = false;
+			Info.RedirectStandardOutput = true;
+			using (Process P = Process.Start(Info))
+			{
+				P.StandardOutput.ReadToEnd();
+				P.WaitForExit();
+			}
+		}
+		finally
+		{
+			Directory.Delete(Dir, true);
+		}
 	}
 
 	// FASTBuild does not know what a .rc file includes, so the real compiler always runs. When it writes
