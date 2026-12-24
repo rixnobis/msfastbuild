@@ -177,6 +177,7 @@ namespace msfastbuild
 				catch (NotSupportedException E)
 				{
 					P.Skipped.Add(E.Message);
+					P.Left.UnionWith(OutputsOf(C));
 				}
 			}
 			// MSBuild works on several projects at once, so the calls come in a different order each time. The files written
@@ -185,6 +186,14 @@ namespace msfastbuild
 			FindLibraries(P);
 			P.Settle();
 			return P;
+		}
+
+		// Where a call of the compiler puts its objects.
+		static IEnumerable<string> OutputsOf(Call C)
+		{
+			string Fo = C.Args.Where(a => Is(a, "Fo")).Select(a => After(a, "Fo")).LastOrDefault() ?? "";
+			if (Fo.Length > 0 && !Fo.EndsWith("\\") && !Fo.EndsWith("/")) return new[] { Rooted(C, Fo) };
+			return C.Args.Where(a => !IsOption(a) && a.IndexOfAny(Path.GetInvalidPathChars()) < 0 && a.LastIndexOf(':') <= 1).Select(a => Rooted(C, Fo + Path.GetFileNameWithoutExtension(a) + ".obj")).ToList();
 		}
 
 		static Call ReadCall(string Name)
@@ -247,6 +256,8 @@ namespace msfastbuild
 		// cl's options with a path, joined to it or as the next argument. Longer names first.
 		static readonly string[] ClPaths = { "external:I", "ifcOutput", "ifcSearchDir", "sourceDependencies:directives", "sourceDependencies", "doc", "imsvc", "AI", "FI", "FU", "Fd", "Fp", "Fa", "FR", "Fr", "Fm", "Fe", "Fi", "I" };
 
+		static readonly string[] Left = { "interface", "internalPartition", "exportHeader", "reference", "headerUnit", "ifcSearchDir", "ifcMap", "stdIfcDir", "clr", "ZW" };
+
 		static void AddCompile(Call C, bool Z7, Plan P)
 		{
 			var Options = new List<string>();
@@ -261,7 +272,8 @@ namespace msfastbuild
 				if (!IsOption(A)) { Files.Add(Rooted(C, A)); continue; }
 				if (Is(A, "Fo")) { Fo = After(A, "Fo"); continue; }
 				if (Is(A, "MP") || Is(A, "errorReport") || Is(A, "FS")) continue;
-				if (Is(A, "interface") || Is(A, "internalPartition") || Is(A, "exportHeader") || Is(A, "scanDependencies") || Is(A, "clr"))
+				// What these take from modules and assemblies is in no list of includes, so nobody would see that it is out of date.
+				if (Left.Any(n => Is(A, n)))
 					throw new NotSupportedException(A + " in " + C.Cwd);
 				if (Z7 && A.Length == 3 && (Is(A, "Zi") || Is(A, "ZI"))) A = "/Z7";
 				if ((A == "/D" || A == "-D" || A == "/U" || A == "-U") && I + 1 < C.Args.Count) { Options.Add(A); Options.Add(C.Args[++I]); continue; }

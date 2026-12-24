@@ -43,6 +43,9 @@ static class Program
 		}
 		List<string> Args = Expand(Raw);
 		string Calls = Environment.GetEnvironmentVariable("MSFB_CALLS");
+		// MSBuild wants to know the order of C++ modules right away, and keeps the answer.
+		if (!string.IsNullOrEmpty(Calls) && Args.Any(a => IsOption(a, "scanDependencies")))
+			return Run(Real, Raw);
 		if (!string.IsNullOrEmpty(Calls))
 			return WriteDown(Calls, Self, Real, Args);
 		ThisCall = CallOf(Self, Real, Args);

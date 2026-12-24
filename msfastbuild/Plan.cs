@@ -48,6 +48,8 @@ namespace msfastbuild
 		// In an order in which they can run.
 		public List<Step> Steps = new List<Step>();
 		public List<string> Skipped = new List<string>();
+		// Files MSBuild makes in its last pass. They may be there already, but from the last time.
+		public readonly HashSet<string> Left = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 		// Takes out what can't be built from this list and puts makers before users.
 		public void Settle()
@@ -79,9 +81,10 @@ namespace msfastbuild
 				{
 					Step Maker;
 					bool Made = MadeBy.TryGetValue(Input, out Maker) && Maker != S;
-					if (Made ? Visit(Maker) : File.Exists(Input)) continue;
+					if (Made ? Visit(Maker) : File.Exists(Input) && !Left.Contains(Input)) continue;
 					Skipped.Add(S.Output + ": it needs " + Input + (Made ? "" : ", which another step makes"));
 					State[S] = false;
+					Left.UnionWith(S.Outputs);
 					return false;
 				}
 				Ordered.Add(S);

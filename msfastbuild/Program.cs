@@ -254,7 +254,12 @@ namespace msfastbuild
 		static string RunFastBuild(Options O, Plan P, string Output, bool Some, Func<Step, bool> Wanted)
 		{
 			int Before = P.Steps.Count;
-			P.Steps.RemoveAll(s => !BffWriter.CanWrite(s, P));
+			P.Steps.RemoveAll(s =>
+			{
+				if (BffWriter.CanWrite(s, P)) return false;
+				P.Left.UnionWith(s.Outputs);
+				return true;
+			});
 			if (P.Steps.Count < Before)
 				P.Settle();
 			P.Report();

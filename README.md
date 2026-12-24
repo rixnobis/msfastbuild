@@ -79,7 +79,7 @@ Each push is tested with Visual Studio 2026: source files, headers and custom st
 
 ## What doesn't
 
-- C++ modules and `/clr` are left to MSBuild, as are assembler and MIDL files. FASTBuild gains nothing there.
+- C++ modules and the files that import them, `/clr` and `/ZW` are left to MSBuild, as are assembler and MIDL files. Programs that contain such objects are linked by MSBuild too.
 - FASTBuild can use names of files and folders with accents and other letters as long as they are in the language Windows is set to. Otherwise MSBuild builds alone. The same goes for `%1` to `%9` in a name.
 - For FASTBuild, object files need names made from the source file's name, with an optional prefix. Others are left to MSBuild.
 
