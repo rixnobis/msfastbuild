@@ -73,10 +73,18 @@ namespace msfastbuild
 		public static Dictionary<string, List<string>> Includes(string Ninja, string FileName)
 		{
 			var Result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+			var Full = new Dictionary<string, string>(); // The same headers come up for nearly every object.
 			List<string> Current = null;
 			Run(Ninja, "-f \"" + FileName + "\" -t deps", Line =>
 			{
-				if (Line.StartsWith("    ")) { if (Current != null) Current.Add(Path.GetFullPath(Line.Trim())); return; }
+				if (Line.StartsWith("    ")) 
+				{
+					if (Current == null) return;
+					string Name = Line.Trim(), Path_;
+					if (!Full.TryGetValue(Name, out Path_)) Full[Name] = Path_ = Path.GetFullPath(Name);
+					Current.Add(Path_);
+					return;
+				}
 				int At = Line.IndexOf(": #deps");
 				Current = At > 0 && Line.EndsWith("(VALID)") ? Result[Path.GetFullPath(Line.Substring(0, At))] = new List<string>() : null;
 			});

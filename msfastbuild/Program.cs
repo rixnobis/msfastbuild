@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -194,6 +195,10 @@ namespace msfastbuild
 				return 1;
 			}
 
+			var Times = new List<string>();
+			var Clock = Stopwatch.StartNew();
+			Action<string> Took = What => { Times.Add(What + " " + Clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s"); Clock.Restart(); };
+
 			string Calls = Output + ".calls";
 			string Settings = O.Config + "|" + O.Platform + "|" + M.Target + "|" + M.Exe + "|" + File.GetLastWriteTimeUtc(Assembly.GetExecutingAssembly().Location).Ticks;
 			if (O.AlwaysRegenerate || !Record.StillValid(Calls, Settings))
@@ -210,6 +215,7 @@ namespace msfastbuild
 			}
 			if (Host.Cancelled)
 				return Host.CancelledExitCode;
+			Took("command lines");
 			Plan P = Record.Read(Calls, O.Z7);
 			Func<Step, bool> Wanted = One == null ? s => true : Record.StepsOf(Calls, One, P);
 
@@ -227,7 +233,11 @@ namespace msfastbuild
 				Host.RemoveUnfinished(P.Steps, Start);
 				return Host.CancelledExitCode;
 			}
-			return M.Build(Manifest) ? 0 : 1;
+			Took("build");
+			bool Good = M.Build(Manifest);
+			Took("MSBuild");
+			Console.WriteLine("Time: " + string.Join(", ", Times));
+			return Good ? 0 : 1;
 		}
 
 		// Both return the list of what they built, for the last pass, or null when there is none.

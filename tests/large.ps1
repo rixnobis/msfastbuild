@@ -29,5 +29,6 @@ Written 'devenv' 0 { & $devenv $Solution /build "$Config|x64" }
 Select-String 'up-to-date' "$logs\devenv.log" | ForEach-Object { "     $($_.Line.Trim())" }
 if ($Edit) { Add-Content $Edit '// edited'; Written 'edited' -1 { & $devenv $Solution /build "$Config|x64" } }
 Written 'again' -1 { & $Tool @flags }
+Select-String '^Time: command' "$logs\first.log", "$logs\again.log" | ForEach-Object { "     $($_.Filename): $($_.Line)" }
 Written 'devenv2' 0 { & $devenv $Solution /build "$Config|x64" }
 exit $script:failed
