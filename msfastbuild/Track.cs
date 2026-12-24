@@ -15,6 +15,9 @@ namespace msfastbuild
 		public static readonly Dictionary<string, string> Tools = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		public static readonly Dictionary<string, string> TLogDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+		// FASTBuild's node for a precompiled header is the .pch; MSBuild knows it by the object made with it.
+		public static readonly Dictionary<string, string> PchObjects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
 		// Project directory and tracking directory, for every project, also those FASTBuild leaves to MSBuild.
 		public static readonly HashSet<string> Projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -25,12 +28,12 @@ namespace msfastbuild
 			if (Count < 0)
 				return false;
 			Console.WriteLine("Tracking " + Count + " objects through MSBuild");
-			return RunMSBuild(Manifest, null, MSBuild, Target, Config, Platform);
+			return RunMSBuild(Manifest, null, null, MSBuild, Target, Config, Platform);
 		}
 
 		// With a manifest, fbtrack stands in for the tools and passes on what FASTBuild made. With a directory for calls it only
 		// writes down how the tools are called. With neither, this is a plain build.
-		public static bool RunMSBuild(string Manifest, string Calls, string MSBuild, string Target, string Config, string Platform)
+		public static bool RunMSBuild(string Manifest, string Calls, string Targets, string MSBuild, string Target, string Config, string Platform)
 		{
 			string Arguments = "\"" + Target + "\" /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
 			if (Manifest != null || Calls != null)
@@ -42,7 +45,7 @@ namespace msfastbuild
 					+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
 			}
 			if (Calls != null)
-				Arguments += Record.Properties;
+				Arguments += Record.Properties + " \"/p:ForceImportAfterCppTargets=" + Targets + "\"";
 			var Info = new ProcessStartInfo(MSBuild, Arguments);
 			Info.UseShellExecute = false;
 			if (Manifest != null)
@@ -134,7 +137,9 @@ namespace msfastbuild
 				string Dir;
 				if (Object != null && Source != null && Usable && FindDir(Object, out Dir))
 				{
-					Lines.Append("C\t" + Object + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\n");
+					string PchObject;
+					bool IsPch = PchObjects.TryGetValue(Object, out PchObject);
+					Lines.Append("C\t" + (IsPch ? PchObject : Object) + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Object : "") + "\n");
 					Count++;
 				}
 				Object = null;
@@ -161,7 +166,7 @@ namespace msfastbuild
 							Section = Text;
 						else if (Indent == Level + 4 && Section == "Static" && Kind == "File")
 							Source = Name;
-						else if (Indent == Level + 4 && Section == "Dynamic" && Kind == "File")
+						else if (Indent == Level + 4 && (Section == "Dynamic" && Kind == "File" || Section == "Static" && Kind == "Object")) // The latter is a .pch.
 						{
 							int Id;
 							if (!Ids.TryGetValue(Name, out Id))
@@ -172,7 +177,7 @@ namespace msfastbuild
 							Deps.Add(Id);
 						}
 						else if (Indent == Level + 4 && Section != "PreBuild" && Kind != "Compiler")
-							Usable = false; // Built with a precompiled header: its own includes are not listed here.
+							Usable = false;
 						continue;
 					}
 					if (Kind == "Object")

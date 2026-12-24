@@ -20,7 +20,11 @@ namespace msfastbuild
 			public readonly List<string> Args = new List<string>();
 		}
 
-		// Properties for the recording pass. Without file tracking nothing counts as up to date, so every call is seen.
+		// For the recording pass: the four tools are called for every file, up to date or not. Custom steps still run
+		// only when they have to, or every build would make every generated header anew.
+		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
+			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n")) + "</Project>\n";
+
 		// Commands around the link want its result, and there is none yet.
 		public const string Properties = " /p:TrackFileAccess=false /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
 

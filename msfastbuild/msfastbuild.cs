@@ -354,7 +354,7 @@ namespace msfastbuild
 					Console.WriteLine("There is nothing for FASTBuild to build.");
 					if (Failures > 0 || !CanLeave || CommandLineOptions.GenerateOnly)
 						return Failures == 0 ? 0 : 1;
-					return Track.RunMSBuild(null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+					return Track.RunMSBuild(null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 				}
 				StringBuilder Header = new StringBuilder();
 				Header.Append(SettingsBlock(First.Proj));
@@ -401,8 +401,10 @@ namespace msfastbuild
 			if (Directory.Exists(Calls))
 				Directory.Delete(Calls, true);
 			Directory.CreateDirectory(Calls);
+			string Targets = BFFOutputFilePath + ".record.targets";
+			File.WriteAllText(Targets, Record.Targets);
 			// A step that fails here gets its second chance in the last pass.
-			Track.RunMSBuild(null, Calls, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform);
+			Track.RunMSBuild(null, Calls, Targets, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform);
 			Plan P = Record.Read(Calls, CommandLineOptions.Z7);
 			if (BFFOutputFilePath.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
 				return RunNinja(P);
@@ -412,7 +414,7 @@ namespace msfastbuild
 				P.Settle();
 			P.Report();
 			if (P.Steps.Count == 0)
-				return Track.RunMSBuild(null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+				return Track.RunMSBuild(null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 			string Bff = new BffWriter().Write(P);
 			if (!string.IsNullOrEmpty(CommandLineOptions.Drive))
 			{
@@ -420,6 +422,8 @@ namespace msfastbuild
 					return 1;
 				Bff = DriveMap.ToDrive(Bff, BffWriter.Escape);
 			}
+			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Precompile))
+				Track.PchObjects[S.Precompiled] = S.Output;
 			// Unchanged text keeps its time, or FASTBuild would read it again.
 			if (!File.Exists(BFFOutputFilePath) || File.ReadAllText(BFFOutputFilePath) != Bff)
 				File.WriteAllText(BFFOutputFilePath, Bff);
@@ -445,7 +449,7 @@ namespace msfastbuild
 				NinjaWriter.Run(Ninja, "-k 0 -f \"" + BFFOutputFilePath + "\"", Console.WriteLine);
 				Track.WriteManifest(P, NinjaWriter.Includes(Ninja, BFFOutputFilePath), BFFOutputFilePath + ".track.txt");
 			}
-			return Track.RunMSBuild(P.Steps.Count > 0 ? BFFOutputFilePath + ".track.txt" : null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+			return Track.RunMSBuild(P.Steps.Count > 0 ? BFFOutputFilePath + ".track.txt" : null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
 		}
 
 		static string TrackTarget()
@@ -893,9 +897,14 @@ namespace msfastbuild
 					ToolTask CLtask = (ToolTask)Activator.CreateInstance(CPPTasksAssembly.GetType("Microsoft.Build.CPPTasks.CL"));
 					CLtask.GetType().GetProperty("Sources").SetValue(CLtask, new TaskItem[] { new TaskItem() });
 					string pchCompilerOptions = GenerateTaskCommandLine(CLtask, ClSkip.Concat(new string[] { "PrecompiledHeaderOutputFile" }).ToArray(), Item.Metadata) + " /FS";
-					PrecompiledHeaderString = "\t.PCHOptions = '" + Esc(string.Format("\"%1\" /Fp\"%2\" /Fo\"%3\" {0} ", pchCompilerOptions)) + "'\n";
-					PrecompiledHeaderString += "\t.PCHInputFile = '" + Esc(Item.EvaluatedInclude) + "'\n";
-					PrecompiledHeaderString += "\t.PCHOutputFile = '" + Esc(Item.GetMetadataValue("PrecompiledHeaderOutputFile")) + "'\n";
+					string PchDir, PchPrefix, PchSource = ProjectDirRooted(ActiveProject, Item.EvaluatedInclude), PchFile = ProjectDirRooted(ActiveProject, Item.GetMetadataValue("PrecompiledHeaderOutputFile"));
+					SplitObjectFileName(Item.GetMetadataValue("ObjectFileName"), Item.EvaluatedInclude, IntDir, out PchDir, out PchPrefix);
+					string PchObject = ProjectDirRooted(ActiveProject, PchDir) + PchPrefix + Path.GetFileNameWithoutExtension(PchSource) + ".obj";
+					Track.PchObjects[PchFile] = PchObject;
+					Track.TLogDirs[PchFile] = ProjectDirRooted(ActiveProject, ActiveProject.GetPropertyValue("TLogLocation"));
+					PrecompiledHeaderString = "\t.PCHOptions = '" + Esc(string.Format("\"%1\" /Fp\"%2\" /Fo\"{1}\" {0} ", pchCompilerOptions, PchObject)) + "'\n";
+					PrecompiledHeaderString += "\t.PCHInputFile = '" + Esc(PchSource) + "'\n";
+					PrecompiledHeaderString += "\t.PCHOutputFile = '" + Esc(PchFile) + "'\n";
 					break; //Assumes only one pch...
 				}
 			}

@@ -38,9 +38,6 @@ static class Program
 			Console.Error.WriteLine("fbtrack : error FBT1: no real " + Self + " in MSFB_MANIFEST");
 			return 1;
 		}
-		if (TrackingDir.Length == 0)
-			foreach (System.Collections.DictionaryEntry V in Environment.GetEnvironmentVariables())
-				if (V.Key.ToString().StartsWith("TRACK", StringComparison.OrdinalIgnoreCase)) Console.WriteLine("  ENV " + V.Key + "=" + V.Value);
 		List<string> Args = Expand(Raw);
 		string Calls = Environment.GetEnvironmentVariable("MSFB_CALLS");
 		if (!string.IsNullOrEmpty(Calls))
