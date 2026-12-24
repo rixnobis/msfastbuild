@@ -75,7 +75,7 @@ A value can follow its option directly. For one that starts with a dash, do it t
 - Custom build steps, build events, precompiled headers, assembler files, resource files and manifests, DLLs with import libraries, and solutions made by CMake.
 - Distributed builds. The Windows worker of FASTBuild also runs under Wine on Linux.
 
-Each push is tested with Visual Studio 2026: source files, headers and custom step inputs of the solutions in [tests](tests) are edited one by one, and Visual Studio must rebuild the same files after msfastbuild as after its own build. ClangCl and distributed builds are tested by hand.
+Each push is tested with Visual Studio 2026: source files, headers and custom step inputs of the solutions in [tests](tests) are edited one by one, and Visual Studio must rebuild the same files after msfastbuild as after its own build. Folders, projects and sources with unusual names are tested too. Distributed builds are tested by hand.
 
 ## What doesn't
 

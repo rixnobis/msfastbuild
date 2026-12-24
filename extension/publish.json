@@ -1,5 +1,6 @@
 {
   "$schema": "http://json.schemastore.org/vsix-publish",
+  "assetFiles": [{ "pathOnDisk": "images/window.png", "targetPath": "images/window.png" }],
   "categories": ["build", "programming languages"],
   "identity": { "internalName": "msfastbuild" },
   "overview": "README.md",

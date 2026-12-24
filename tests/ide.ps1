@@ -93,11 +93,12 @@ public static class Ide {
 function Pane($name) { T { [Ide]::Pane($dte, $name) } }
 function Clear-Panes { T { [Ide]::Clear($dte) } }
 function Run($command) { T { $dte.ExecuteCommand($command) } }
-# How our build ended, once Visual Studio's own is over too.
-function Finish($seconds = 240) {
-    $t = [Diagnostics.Stopwatch]::StartNew(); $script:result = 'no end'
+# How our build ended, once Visual Studio's own is over too. With a picture every so many seconds, when asked for.
+function Finish($seconds = 240, $every = 0) {
+    $t = [Diagnostics.Stopwatch]::StartNew(); $script:result = 'no end'; $pictures = 0
     while ($t.Elapsed.TotalSeconds -lt $seconds) {
         if ((Pane 'FASTBuild') -match '(?m)^(FASTBuild is done|Build failed|Cancelled|msfastbuild ended|FASTBuild could not be used)') { $script:result = $Matches[1]; break }
+        if ($every -and $t.Elapsed.TotalSeconds -gt ($pictures + 1) * $every) { $pictures++; Picture ('running-{0:00}' -f $pictures) }
         Start-Sleep -Milliseconds 300
     }
     if ($script:result -match '^FASTBuild|ended') { $null = Until 120 { (Summary) -ne 'none' } }

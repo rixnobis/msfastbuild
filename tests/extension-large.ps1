@@ -4,10 +4,10 @@ param([Parameter(Mandatory)][string]$Vsix, [Parameter(Mandatory)][string]$Soluti
 . "$PSScriptRoot\ide.ps1"
 
 function Objects($since) { @(Get-ChildItem $top -Recurse -File -Filter *.obj | Where-Object LastWriteTimeUtc -ge $since).Count }
-function Timed($what, $command, $seconds) {
+function Timed($what, $command, $seconds, $every = 0) {
     Clear-Panes
     $start = [DateTime]::UtcNow
-    Run $command; Finish $seconds
+    Run $command; Finish $seconds $every
     Check $what $result 'FASTBuild is done'
     "      after $([int]([DateTime]::UtcNow - $start).TotalSeconds) s, $(Objects $start) objects written, then Visual Studio: $(Summary)"
     Pane 'FASTBuild' | Set-Content "$Work\$($what -replace '\W', '-').txt"
@@ -19,7 +19,7 @@ try {
     Start-VisualStudio $Solution
     Check 'the command is there' (HasCommand) $true
     Check 'the configuration' (T { [Ide]::Configure($dte, 'Release', 'x64') }) 'Release|x64'
-    Timed 'the first build' 'FASTBuild.BuildSolution' 5400
+    Timed 'the first build' 'FASTBuild.BuildSolution' 5400 30
     Get-ChildItem "$env:TEMP\msfastbuild" -Recurse -Filter FastBuildLog.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Copy-Item -Destination $Work
     Picture '1-built'
     Check 'then Visual Studio finds nothing to do' ((Summary) -match $Want) $true
