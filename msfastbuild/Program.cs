@@ -227,6 +227,9 @@ namespace msfastbuild
 				Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
 			if (O.GenerateOnly)
 				return 0;
+			// MSBuild looks for the object. If only that is left, it would compile everything against a header that isn't there.
+			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Precompile && !File.Exists(s.Precompiled) && File.Exists(s.Output)))
+				File.Delete(S.Output);
 			Record.ForgetCommands(Calls, P, Start, Manifest);
 			if (Host.Cancelled)
 			{

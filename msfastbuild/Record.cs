@@ -243,7 +243,7 @@ namespace msfastbuild
 		{
 			var Options = new List<string>();
 			var Files = new List<string>();
-			string Fo = "", Fp = null;
+			string Fo = "", Fp = null, Forced = null;
 			bool Create = C.Args.Any(a => Is(a, "Yc")), Use = C.Args.Any(a => Is(a, "Yu"));
 			// Visual Studio compiles with /Zi after this, and that can't use a precompiled header made with /Z7.
 			Z7 = Z7 && !Create && !Use;
@@ -263,12 +263,27 @@ namespace msfastbuild
 				bool Apart = Value.Length == 0 && I + 1 < C.Args.Count && !Name.StartsWith("F");
 				if (Apart) Value = C.Args[++I];
 				if (Name == "FI" && !File.Exists(Rooted(C, Value))) { Options.Add(A); continue; } // Found through /I.
+				if (Name == "FI" && C.Args.Any(a => (Is(a, "Yc") || Is(a, "Yu")) && Same(After(a, "Yc"), Value)))
+				{
+					// The compiler compares this name with the one in /Yu, so it has to stay.
+					Options.Add(A);
+					Forced = Value;
+					continue;
+				}
 				if (Value.Length > 0) Value = Rooted(C, Value);
 				if (Name == "Fp") Fp = Value;
 				if (Name == "Fd" && Z7 && Value.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) Track.Pdbs[Value] = C.Real;
 				string Start = A.Substring(0, 1 + Name.Length) + (A.Length > 1 + Name.Length && A[1 + Name.Length] == ':' ? ":" : "");
 				if (Apart) { Options.Add(Start); Options.Add(Value); }
 				else Options.Add(Start + Value);
+			}
+			if (Forced != null)
+			{
+				// MSBuild's compiler finds it in its working directory, before any other.
+				string Other = Options.Where(o => Is(o, "I") && After(o, "I").Length > 0).Select(o => Path.Combine(After(o, "I"), Forced)).FirstOrDefault(File.Exists);
+				if (Other != null && !Same(Path.GetFullPath(Other), Rooted(C, Forced)))
+					throw new NotSupportedException(Forced + " in " + C.Cwd + " could be mistaken for " + Other);
+				Options.Add("/I" + C.Cwd);
 			}
 			Options.Add("/FS"); // Every file is compiled by itself, and they share a .pdb.
 			foreach (string File_ in Files)

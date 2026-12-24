@@ -144,6 +144,25 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Remove-Item Env:MSFB_TEST
 }
 
+# A precompiled header that no source names, only the project.
+foreach ($mode in 'hard.bff', 'hard.ninja') {
+    "== precompiled header by /FI, $mode"
+    $solution = 'hard'; $config = 'Release'
+    Fresh $solution "hard-forced-$mode"
+    (Get-Content pch.vcxproj -Raw).Replace('<PrecompiledHeaderFile>', '<ForcedIncludeFiles>pch.h</ForcedIncludeFiles><PrecompiledHeaderFile>').Replace('NotUsing</PrecompiledHeader>', 'NotUsing</PrecompiledHeader><ForcedIncludeFiles></ForcedIncludeFiles>') | Set-Content pch.vcxproj -NoNewline
+    foreach ($file in 'pch.cc', 'p1.cc', 'p2.cc') { (Get-Content $file -Raw).Replace('#include "pch.h"', '') | Set-Content $file -NoNewline }
+    $flags = '-s', 'hard.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*\.res)|^Left to' first.log).Count 0
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    $good = Get-Content pch.h -Raw; Add-Content pch.h 'mistake'
+    & $Tool @flags *> mistake.log
+    Check 'a mistake in the header' ($LASTEXITCODE -ne 0) $true
+    Set-Content pch.h $good -NoNewline
+    Check 'and without it' ((Written 'good' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+}
+
 "== cache"
 $solution = 'small'; $config = 'Release'
 Fresh $solution 'small-cache'
