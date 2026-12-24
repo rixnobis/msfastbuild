@@ -56,6 +56,8 @@ foreach ($case in $cases) {
         Add-Content $case.edits[1] '// edited again'
         Check 'msfastbuild once more' ((Written 'again' { & $Tool @flags }) -replace ' .*') 'rc=0'
         Check 'then nothing in Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+        Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'
+        Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
     }
 }
 Set-Location $PSScriptRoot

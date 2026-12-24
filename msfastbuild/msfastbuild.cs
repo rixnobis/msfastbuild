@@ -387,6 +387,21 @@ namespace msfastbuild
 			return Failures == 0 ? 0 : 1;
 		}
 
+		public static IEnumerable<string> ImportsOf(string ProjectPath, string Config, string Platform)
+		{
+			var Globals = new Dictionary<string, string> { { "Configuration", Config }, { "Platform", Platform } };
+			if (SolutionPath.Length > 0)
+			{
+				Globals["SolutionDir"] = Path.GetDirectoryName(SolutionPath) + "\\";
+				Globals["SolutionPath"] = SolutionPath;
+			}
+			using (var Collection = new ProjectCollection(Globals))
+			{
+				Project P = Collection.LoadProject(ProjectPath);
+				return P.Imports.Select(i => i.ImportedProject.FullPath).Concat(new[] { ProjectPath }).ToList();
+			}
+		}
+
 		static int RunExact()
 		{
 			if (string.IsNullOrEmpty(CommandLineOptions.OneBff))
@@ -398,13 +413,19 @@ namespace msfastbuild
 				SolutionPath = Path.GetFullPath(CommandLineOptions.Solution);
 			BFFOutputFilePath = Path.GetFullPath(CommandLineOptions.OneBff);
 			string Calls = BFFOutputFilePath + ".calls";
-			if (Directory.Exists(Calls))
-				Directory.Delete(Calls, true);
-			Directory.CreateDirectory(Calls);
-			string Targets = BFFOutputFilePath + ".record.targets";
-			File.WriteAllText(Targets, Record.Targets);
-			// A step that fails here gets its second chance in the last pass.
-			Track.RunMSBuild(null, Calls, Targets, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform);
+			string Settings = CommandLineOptions.Config + "|" + CommandLineOptions.Platform + "|" + TrackTarget() + "|" + Program.MSBuildPath + "|" + File.GetLastWriteTimeUtc(Assembly.GetExecutingAssembly().Location).Ticks;
+			if (CommandLineOptions.AlwaysRegenerate || !Record.StillValid(Calls, Settings))
+			{
+				if (Directory.Exists(Calls))
+					Directory.Delete(Calls, true);
+				Directory.CreateDirectory(Calls);
+				Console.WriteLine("Asking MSBuild for its command lines");
+				string Targets = BFFOutputFilePath + ".record.targets";
+				File.WriteAllText(Targets, Record.Targets);
+				// A step that fails here gets its second chance in the last pass, and the calls after it are asked for again next time.
+				if (Track.RunMSBuild(null, Calls, Targets, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform))
+					Record.SaveInputs(Calls, Settings, TrackTarget());
+			}
 			Plan P = Record.Read(Calls, CommandLineOptions.Z7);
 			if (BFFOutputFilePath.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
 				return RunNinja(P);

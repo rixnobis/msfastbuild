@@ -23,10 +23,52 @@ namespace msfastbuild
 		// For the recording pass: the four tools are called for every file, up to date or not. Custom steps still run
 		// only when they have to, or every build would make every generated header anew.
 		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
-			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n")) + "</Project>\n";
+			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
+			// What the calls depend on, for StillValid.
+			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
+			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform);@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
 
 		// Commands around the link want its result, and there is none yet.
 		public const string Properties = " /p:TrackFileAccess=false /p:PreLinkEventUseInBuild=false /p:PostBuildEventUseInBuild=false";
+
+		// The calls stay the same until a project, something it imports or the input of a custom step changes.
+		public static bool StillValid(string Dir, string Settings)
+		{
+			string Name = Path.Combine(Dir, "inputs.txt");
+			if (!File.Exists(Name)) return false;
+			string[] Lines = File.ReadAllLines(Name);
+			return Lines[0] == Settings && Lines.Skip(1).All(l => l == Stamp(l.Substring(l.IndexOf('|') + 1)));
+		}
+
+		static string Stamp(string Name)
+		{
+			return (File.Exists(Name) ? File.GetLastWriteTimeUtc(Name).Ticks : 0) + "|" + Name;
+		}
+
+		// Called when the calls are complete.
+		public static void SaveInputs(string Dir, string Settings, string Solution)
+		{
+			var Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Solution };
+			foreach (string List in Directory.GetFiles(Dir, "*.in"))
+			{
+				string Project = null;
+				foreach (string Line in File.ReadAllLines(List))
+				{
+					string[] P = Line.Split('|');
+					if (P[0] == "P")
+					{
+						Project = P[1];
+						Names.UnionWith(msfastbuild.ImportsOf(P[1], P[2], P[3]));
+						// These are imported as soon as somebody makes one.
+						for (string Up = Path.GetDirectoryName(P[1]); Up != null; Up = Path.GetDirectoryName(Up))
+							foreach (string Kind in new[] { "Directory.Build.props", "Directory.Build.targets" }) Names.Add(Path.Combine(Up, Kind));
+					}
+					else if (Line.Length > 0 && Project != null)
+						Names.Add(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Project), Line)));
+				}
+			}
+			File.WriteAllLines(Path.Combine(Dir, "inputs.txt"), new[] { Settings }.Concat(Names.Select(Stamp)));
+		}
 
 		public static Plan Read(string Dir, bool Z7)
 		{
