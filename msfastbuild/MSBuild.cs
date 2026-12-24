@@ -26,7 +26,12 @@ namespace msfastbuild
 		// Asks how the tools would be called. Nothing is compiled.
 		public bool Record(string Calls, string Targets)
 		{
-			return Run(" /m " + Tools() + msfastbuild.Record.Properties + " \"/p:ForceImportAfterCppTargets=" + Escape(Targets) + "\"", "MSFB_CALLS", Calls);
+			return Run(" /m " + Tools() + msfastbuild.Record.Properties + Import(Targets), "MSFB_CALLS", Calls);
+		}
+
+		static string Import(string Targets)
+		{
+			return " \"/p:ForceImportAfterCppTargets=" + Escape(Targets) + "\"";
 		}
 
 		// The last pass. With a manifest, fbtrack passes on what is built already and runs the real tools for the rest.
@@ -36,7 +41,10 @@ namespace msfastbuild
 			if (Manifest == null)
 				return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : ""), null, null);
 			Track.MakePdbs();
-			return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : "") + Tools(), "MSFB_MANIFEST", Manifest);
+			// Or MSBuild deletes the object of every call with a single source first. Visual Studio 2022 doesn't listen to the property.
+			string Targets = Manifest + ".targets";
+			File.WriteAllText(Targets, "<Project>\n  <Target Name=\"MsfastbuildKeep\" BeforeTargets=\"ClCompile\" Condition=\"'@(ClCompile)' != ''\">\n    <ItemGroup>\n      <ClCompile><DeleteOutputBeforeExecute>false</DeleteOutputBeforeExecute></ClCompile>\n    </ItemGroup>\n  </Target>\n</Project>\n");
+			return Run(Only + " /m" + (EventsDone ? " /p:PreBuildEventUseInBuild=false" : "") + Tools() + Import(Targets), "MSFB_MANIFEST", Manifest);
 		}
 
 		// Runs only the pre-build events.
@@ -87,7 +95,7 @@ namespace msfastbuild
 			foreach (string Name in Names.Select(n => Path.Combine(Dir, n)).Where(n => !File.Exists(n)))
 				File.Copy(Stub, Name);
 			return string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + Escape(Dir) + "\""))
-				+ " /p:CLDeleteOutputOnExecute=false"; // Or MSBuild deletes the object of every single-source call first.
+				+ " /p:CLDeleteOutputOnExecute=false";
 		}
 
 		// Every file a project is made of.
@@ -103,6 +111,8 @@ namespace msfastbuild
 			{
 				// As in a build. Otherwise items that aren't used are looked at too, and with some names of folders that is an error.
 				var P = new Project(Project, null, null, Collection, ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition);
+				if (P.GetPropertyValue("ForceImportAfterCppTargets").Length > 0)
+					throw new NotSupportedException(Path.GetFileName(Project) + " sets ForceImportAfterCppTargets, which msfastbuild needs for itself");
 				foreach (string Tool in new[] { "CL", "Link", "Lib", "RC" })
 				{
 					// fbtrack takes the first tool on the path, and only knows these names.

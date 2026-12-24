@@ -116,8 +116,8 @@ function Answer($names) {
     $mine = New-Object Windows.Automation.PropertyCondition $of::ProcessIdProperty, $devenv.Id
     foreach ($w in $of::RootElement.FindAll('Children', $mine)) {
         foreach ($name in $names) {
-            $e = $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition $of::NameProperty, $name))
-            if ($e) { try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "      answered: $name" } catch { "      can't press ${name}: $_" } }
+            # The button's text may come up before the button.
+            foreach ($e in $w.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition $of::NameProperty, $name))) { try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "      answered: $name"; break } catch { } }
         }
     }
 }
