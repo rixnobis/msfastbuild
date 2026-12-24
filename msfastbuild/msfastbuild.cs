@@ -578,7 +578,7 @@ namespace msfastbuild
 				// The DLLs cl.exe loads from its own directory, plus the localized UI dll.
 				// The directory also carries IDE and sanitizer DLLs the compiler never touches.
 				string Dir = Path.GetDirectoryName(Exe);
-				var Needed = new System.Text.RegularExpressions.Regex(@"^(c1|c1xx|c2|atlprov|tbbmalloc|vcruntime140.*|msvcp140.*|msobj140|mspdb140|mspdbcore|mspft140|mspdbst|cfgpersist|vcmeta)\.dll$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+				var Needed = new System.Text.RegularExpressions.Regex(@"^(c1|c1xx|c2|atlprov|tbbmalloc|vcruntime140.*|msvcp140.*|msobj140|mspdb140|mspdbcore|mspft140|mspdbst|cfgpersist|vcmeta|msvcdis140)\.dll$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 				var Extra = Directory.GetFiles(Dir, "*.dll").Where(f => Needed.IsMatch(Path.GetFileName(f))).ToList();
 				if (File.Exists(Path.Combine(Dir, "mspdbsrv.exe")))
 					Extra.Add(Path.Combine(Dir, "mspdbsrv.exe"));
