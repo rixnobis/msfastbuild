@@ -94,7 +94,7 @@ namespace msfastbuild
 					int Indent = Line.Length - Text.Length;
 					int Space = Text.IndexOf(' ');
 					string Kind = Space < 0 ? Text : Text.Substring(0, Space);
-					string Name = Space < 0 ? "" : Text.Substring(Space + 1);
+					string Name = Space < 0 ? "" : DriveMap.FromDrive(Text.Substring(Space + 1));
 
 					if (Object != null && Indent <= Level)
 						Flush();

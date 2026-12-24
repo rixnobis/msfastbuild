@@ -68,6 +68,10 @@ namespace msfastbuild
 		HelpText = "With -o: after the build, run MSBuild over the solution once so it writes its tracking files. The next MSBuild or F5 then rebuilds only what changed.")]
 		public bool Track { get; set; }
 
+		[Option('d', "drive", DefaultValue = "",
+		HelpText = "With -o: a free drive letter that stands for the checkout during the build. FASTBuild's cache only hits where every path is the same, so with it other folders and other machines can share a cache.")]
+		public string Drive { get; set; }
+
 		[Option('v', "vs", DefaultValue = "",
 		HelpText = "Visual Studio major version to use (e.g. 18). Defaults to the newest installed.")]
 		public string VSVersion { get; set; }
@@ -294,7 +298,14 @@ namespace msfastbuild
 				Header.Append(MkdirsNode(BFFOutputFilePath));
 				Combined.Insert(0, Header.ToString());
 				Combined.AppendFormat("Alias('all')\n{{\n\t.Targets = {{ {0} }}\n}}\n", string.Join(",", AllOutputs.Select(o => "'" + o + "'")));
-				File.WriteAllText(BFFOutputFilePath, Combined.ToString());
+				string Bff = Combined.ToString();
+				if (!string.IsNullOrEmpty(CommandLineOptions.Drive))
+				{
+					if (!DriveMap.Mount(CommandLineOptions.Drive, BFFOutputFilePath))
+						return 1;
+					Bff = DriveMap.ToDrive(Bff, Esc);
+				}
+				File.WriteAllText(BFFOutputFilePath, Bff);
 				Console.WriteLine("Wrote " + BFFOutputFilePath + " for " + (EvaluatedProjects.Count - Failures) + "/" + EvaluatedProjects.Count + " projects.");
 				if (!CommandLineOptions.GenerateOnly && Failures == 0)
 				{
