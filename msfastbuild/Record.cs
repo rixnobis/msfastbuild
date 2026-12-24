@@ -25,6 +25,8 @@ namespace msfastbuild
 		// and only from the first of the four tools on is tracking off.
 		public static readonly string Targets = "<Project>\n" + string.Concat(new[] { "ClCompile", "ResourceCompile", "Link", "Lib" }.Select(i =>
 			"  <Target Name=\"MsfastbuildRecord" + i + "\" BeforeTargets=\"" + i + "\">\n    <PropertyGroup><TrackFileAccess>false</TrackFileAccess></PropertyGroup>\n    <ItemGroup Condition=\"'@(" + i + ")' != ''\">\n      <" + i + "><MinimalRebuildFromTracking>false</MinimalRebuildFromTracking></" + i + ">\n    </ItemGroup>\n  </Target>\n"))
+			// Nothing is built yet. Should it stay that way, Visual Studio must not take this for a finished build.
+			+ "  <Target Name=\"MsfastbuildRecordUnfinished\" AfterTargets=\"FinalizeBuildStatus\">\n    <Touch Files=\"$(LastBuildUnsuccessful)\" AlwaysCreate=\"true\" Condition=\"'$(LastBuildUnsuccessful)' != ''\" />\n  </Target>\n"
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
 			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
@@ -107,6 +109,9 @@ namespace msfastbuild
 					P.Skipped.Add(E.Message);
 				}
 			}
+			// MSBuild works on several projects at once, so the calls come in a different order each time. The files written
+			// from this must not change, or everything would be built again.
+			P.Steps = P.Steps.OrderBy(s => s.Output, StringComparer.OrdinalIgnoreCase).ToList();
 			FindLibraries(P);
 			P.Settle();
 			return P;

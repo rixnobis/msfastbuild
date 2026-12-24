@@ -41,6 +41,9 @@ foreach ($case in $cases) {
     $want.current = UpToDate 'settled'
     foreach ($edit in $case.edits) { Add-Content $edit $(if ($edit -like '*.asm') { '; edited' } else { '// edited' }); $want[$edit] = VisualStudio 'edit' }
 
+    function Touch-Projects { Get-ChildItem *.vcxproj | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow } }
+    Touch-Projects; $want.touched = VisualStudio 'touched'
+
     foreach ($mode in '-t', '-t -z', '-x', '-x -z', 'ninja') {
         "== $solution $config $mode"
         Fresh $solution "$solution-$config$($mode -replace ' ')"
@@ -59,8 +62,8 @@ foreach ($case in $cases) {
         Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'
         Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
         if ($mode -like '-t*') { continue }
-        Get-ChildItem *.vcxproj | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow }
-        Check 'asking again builds nothing new' (Written 'touched' { & $Tool @flags }) 'rc=0'
+        Touch-Projects
+        Check 'asking again builds nothing new' (Written 'touched' { & $Tool @flags }) $want.touched
         Check 'it did ask' @(Select-String '^Asking MSBuild' touched.log).Count 1
     }
 }

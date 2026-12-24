@@ -112,7 +112,10 @@ namespace msfastbuild
 			string Env = string.Join(",\n\t\t", S.Environment.Select(Text)), Key = S.Tool + "\n" + Env, Name;
 			if (Compilers.TryGetValue(Key, out Name))
 				return Name;
-			Compilers[Key] = Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + Compilers.Count;
+			// Named after what it is. FASTBuild compiles again what is built with a compiler of another name.
+			using (var Hash = System.Security.Cryptography.SHA256.Create())
+				Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + BitConverter.ToString(Hash.ComputeHash(Encoding.UTF8.GetBytes(Key)), 0, 6).Replace("-", "").ToLowerInvariant();
+			Compilers[Key] = Name;
 			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}}}\n\n", Name, Text(S.Tool), Env, msfastbuild.CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
 			return Name;
 		}
