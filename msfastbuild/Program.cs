@@ -184,6 +184,9 @@ namespace msfastbuild
 		static int Run(Options O, MSBuild M, string Output)
 		{
 			Directory.CreateDirectory(Path.GetDirectoryName(Output));
+			// Neither does the tracker of MSBuild get such a name through to the tools fbtrack starts.
+			if (!BffWriter.IsAnsi(M.Target) || !BffWriter.IsAnsi(Output))
+				throw new NotSupportedException("FASTBuild can only use names in the code page of this Windows, " + Encoding.Default.WebName);
 			string One = O.Solution.Length == 0 || O.Project.Length == 0 ? null : Path.GetFullPath(O.Project);
 			if (One != null && (M.OnlyProject = SolutionTarget(M.Target, One)) == null)
 			{
@@ -246,8 +249,8 @@ namespace msfastbuild
 				Bff = DriveMap.ToDrive(Bff, BffWriter.Escape);
 			}
 			// Unchanged text keeps its time, or FASTBuild would read it again.
-			if (!File.Exists(Output) || File.ReadAllText(Output) != Bff)
-				File.WriteAllText(Output, Bff);
+			if (!File.Exists(Output) || File.ReadAllText(Output, Encoding.Default) != Bff)
+				File.WriteAllText(Output, Bff, Encoding.Default);
 			if (O.GenerateOnly)
 				return null;
 			// The file always holds the whole solution, or FASTBuild would forget what it knows about the other projects.
@@ -260,7 +263,10 @@ namespace msfastbuild
 			Info.WorkingDirectory = Path.GetDirectoryName(Output);
 			try
 			{
-				using (Process F = Process.Start(Info)) Host.Wait(F);
+				if (Bff.Any(c => c > 127))
+					Host.Run(Info, Encoding.Default, Console.WriteLine);
+				else
+					using (Process F = Process.Start(Info)) Host.Wait(F);
 			}
 			catch (System.ComponentModel.Win32Exception E)
 			{

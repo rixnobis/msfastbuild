@@ -41,6 +41,19 @@ static class Program
 		if (!string.IsNullOrEmpty(Calls))
 			return WriteDown(Calls, Self, Real, Args);
 		ThisCall = CallOf(Self, Real, Args);
+		try
+		{
+			return Pass(Self, Real, Raw, Args);
+		}
+		catch (Exception E) when (E is IOException || E is UnauthorizedAccessException)
+		{
+			Console.WriteLine("  calling the real " + Self + ": " + E.Message);
+			return Run(Real, Raw);
+		}
+	}
+
+	static int Pass(string Self, string Real, string Raw, List<string> Args)
+	{
 		switch (Path.GetFileNameWithoutExtension(Self).ToLowerInvariant())
 		{
 			case "cl": case "clang-cl": return Compile(Self, Real, Raw, Args);
@@ -273,7 +286,13 @@ static class Program
 		string Tool = Path.Combine(TrackingDir, Path.GetFileNameWithoutExtension(Self));
 		string Extra = Tool + ".fb" + Process.GetCurrentProcess().Id;
 		foreach (var Kind in new[] { new[] { ".read.1.tlog", Reads }, new[] { ".write.1.tlog", Writes } })
-			File.WriteAllText((File.Exists(Tool + Kind[0]) ? Extra : Tool) + Kind[0], Kind[1], Encoding.Unicode);
+		{
+			// MSBuild calls clang-cl once for each file, several at a time.
+			FileStream File_;
+			try { File_ = new FileStream(Tool + Kind[0], FileMode.CreateNew); }
+			catch (IOException) { File_ = new FileStream(Extra + Kind[0], FileMode.Create); }
+			using (var Log = new StreamWriter(File_, Encoding.Unicode)) Log.Write(Kind[1]);
+		}
 	}
 
 	// Started by the tracker, the linker leaves no trace of its lnk{...}.tmp (mt.exe writes it); started from here it does, and

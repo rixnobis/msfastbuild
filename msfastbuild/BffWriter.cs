@@ -21,9 +21,28 @@ namespace msfastbuild
 
 		public static bool CanWrite(Step S, Plan P)
 		{
-			if (S.Kind != StepKind.Compile && S.Kind != StepKind.Resource || NameOf(S) != null) return true;
-			P.Skipped.Add(S.Output + " is not named after its source");
+			string Bad = S.Outputs.Concat(S.AllInputs).Concat(S.Options).Concat(S.SystemLibraries).FirstOrDefault(t => !IsAnsi(t) || Regex.IsMatch(t, "%[1-9]"));
+			if (Bad != null)
+				P.Skipped.Add(S.Output + ": FASTBuild can't read " + Bad);
+			else if ((S.Kind == StepKind.Compile || S.Kind == StepKind.Resource) && NameOf(S) == null)
+				P.Skipped.Add(S.Output + " is not named after its source");
+			else
+				return true;
 			return false;
+		}
+
+		// FASTBuild knows only bytes and gives them to Windows, which takes them for its ANSI code page. So the file is written in that.
+		public static bool IsAnsi(string S)
+		{
+			return S.All(IsAnsi);
+		}
+
+		static bool IsAnsi(char C)
+		{
+			if (C < 128) return true;
+			// In some code pages the second byte of a character can be a backslash.
+			byte[] Bytes = Encoding.Default.GetBytes(new[] { C });
+			return Bytes.All(b => b >= 128) && Encoding.Default.GetString(Bytes) == C.ToString();
 		}
 
 		static Naming NameOf(Step S)
@@ -195,7 +214,8 @@ namespace msfastbuild
 
 		static string Text(string S)
 		{
-			return "'" + Escape(S) + "'";
+			// Only the environment can still have others, for instance in a part of PATH nobody needs here.
+			return "'" + Escape(string.Concat(S.Select(c => IsAnsi(c) ? c : '?'))) + "'";
 		}
 
 		// FASTBuild takes every \" for an escaped quote, also after another backslash.

@@ -30,7 +30,7 @@ namespace msfastbuild
 					Environments[Block] = Env = FileName + ".env-" + Program.Name(Block);
 					File.WriteAllText(Env, Block, new UTF8Encoding(false));
 				}
-				var Args = new List<string>();
+				var Args = new List<string>(); // With a byte order mark in the response file, or the tools take it for ANSI.
 				switch (T.Kind)
 				{
 					case StepKind.Precompile:
@@ -41,7 +41,7 @@ namespace msfastbuild
 				string More = string.Concat(T.Outputs.Skip(1).Select(o => " " + PathOf(o)));
 				S.Append("build " + PathOf(T.Output) + (More.Length > 0 ? " |" + More : "") + ": " + (T.Kind == StepKind.Resource ? "resource" : T.Compiles ? "compile" : "link") + string.Concat(T.Inputs.Select(i => " " + PathOf(i))));
 				if (T.Kind == StepKind.Compile && T.Precompiled != null) S.Append(" | " + PathOf(T.Precompiled));
-				S.Append("\n  tool = " + Value(T.Tool) + "\n  env = \"" + Value(Env) + "\"\n  args = " + Value(string.Join(" ", Args.Select(Quote))) + "\n\n");
+				S.Append("\n  tool = " + Value(T.Tool) + "\n  env = \"" + Value(Env) + "\"\n  args = " + (T.Kind != StepKind.Resource && Args.Any(a => a.Any(c => c > 127)) ? "\uFEFF" : "") + Value(string.Join(" ", Args.Select(Quote))) + "\n\n");
 			}
 			string Text = S.ToString();
 			if (!File.Exists(FileName) || File.ReadAllText(FileName) != Text)
@@ -50,14 +50,7 @@ namespace msfastbuild
 
 		public static int Run(string Ninja, string Arguments, Action<string> Line)
 		{
-			var Info = new ProcessStartInfo(Ninja, Arguments) { UseShellExecute = false, RedirectStandardOutput = true };
-			using (Process P = Process.Start(Info))
-			{
-				string Text;
-				while ((Text = P.StandardOutput.ReadLine()) != null) Line(Text);
-				Host.Wait(P);
-				return P.ExitCode;
-			}
+			return Host.Run(new ProcessStartInfo(Ninja, Arguments), new UTF8Encoding(false), Line);
 		}
 
 		// Whether the compiler says it in English. Otherwise nothing would be built again after a change in a header.

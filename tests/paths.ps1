@@ -5,6 +5,8 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
 $devenv = "$vs\Common7\IDE\devenv.com"
 $script:failed = 0; $script:number = 0
+# What a console has in much of Europe, and nobody's ANSI code page.
+[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)
 New-Item -ItemType Directory "$Work\logs" -Force | Out-Null
 
 function Check($what, $is, $want) {
@@ -33,7 +35,9 @@ function Edit($file) { [IO.File]::AppendAllText("$($pwd.ProviderPath)\$file", "/
 function VisualStudio($name, $solution) { Written $name { & $devenv $solution /build 'Release|x64' } }
 
 $first = 'rc=0 a.obj app.exe app.res b.obj biglibraryname1234.lib main.obj other.obj'
-$dirs = 'with space', 'R&D', "it's", 'a, b', 'a;b', '[a] (b)', '50%41', '%1 %2', 'a$b $c', 'x^y', 'p=q', '#1!', '@{a}', '+-~', 'dots.in.it', "`u{c9}t`u{e9} `u{fc}`u{df}", "`u{65e5}`u{672c} `u{17c}"
+$dirs = 'with space', 'R&D', "it's", 'a, b', 'a;b', '[a] (b)', '50% x', '%1 %2', 'a$b $c', 'x^y', 'p=q', '#1!', '@{a}', '+-~', 'dots.in.it', "`u{c9}t`u{e9} `u{fc}`u{df}", "`u{65e5}`u{672c} `u{17c}"
+# FASTBuild puts names in place of %1, and doesn't know letters from other code pages; ninja does, MSBuild's tracker doesn't.
+$notFor = @{ '%1 %2' = 'bff'; $dirs[-1] = '*' }
 foreach ($dir in $dirs | Where-Object { $_ -like $Only }) {
     Fresh "$Work\msbuild\$dir"
     $alone = Written 'msbuild' { & $msbuild small.sln /m /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
@@ -43,7 +47,8 @@ foreach ($dir in $dirs | Where-Object { $_ -like $Only }) {
         Fresh "$Work\$mode\$dir"
         $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
         Check 'first build' (Written 'first' { & $Tool @flags }) $first
-        Check 'nothing left to MSBuild' (Lines '^MSBuild builds alone|^Left to MSBuild|^  building (?!.*app\.res)' | Select-Object -First 5) ''
+        if ($mode -like "*.$($notFor[$dir])") { Check 'MSBuild builds this' ((Lines '^MSBuild builds alone|^Left to MSBuild').Count -gt 0) $true }
+        else { Check 'nothing left to MSBuild' (Lines '^MSBuild builds alone|^Left to MSBuild|^\s+building (?!.*app\.res)' | Select-Object -First 5) '' }
         Check 'the program runs' (& .\x64\Release\app.exe) 7
         Check 'nothing left for Visual Studio' (VisualStudio 'devenv' 'small.sln') 'rc=0'
         Edit 'other.cc'; Edit 'common.h'
@@ -103,7 +108,7 @@ EndGlobal
         $flags = '-s', $solution, '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
         Check 'the library by itself' (Written 'one' { & $Tool @flags -p 'libs.and, more\big.lib (1).vcxproj' }) 'rc=0 a.obj b.obj big.lib (1).lib'
         Check 'then the rest' (Written 'rest' { & $Tool @flags }) 'rc=0 app.res main.obj my.app.exe o ther.x+y.obj'
-        Check 'nothing left to MSBuild' (Lines '^MSBuild builds alone|^Left to MSBuild|^  building (?!.*app\.res)' | Select-Object -First 5) ''
+        Check 'nothing left to MSBuild' (Lines '^MSBuild builds alone|^Left to MSBuild|^\s+building (?!.*app\.res)' | Select-Object -First 5) ''
         Check 'the program runs' (& .\x64\Release\my.app.exe) 7
         Check 'nothing left for Visual Studio' (VisualStudio 'devenv' $solution) 'rc=0'
         Edit 'the app\o ther.x+y.cc'

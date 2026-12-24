@@ -85,7 +85,8 @@ namespace msfastbuild
 			}
 			using (var Collection = new ProjectCollection(Globals))
 			{
-				Project P = Collection.LoadProject(Project);
+				// As in a build. Otherwise items that aren't used are looked at too, and with some names of folders that is an error.
+				var P = new Project(Project, null, null, Collection, ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition);
 				foreach (string Tool in new[] { "CL", "Link", "Lib", "RC" })
 				{
 					// fbtrack takes the first tool on the path, and only knows these names.

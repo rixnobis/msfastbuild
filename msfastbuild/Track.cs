@@ -92,7 +92,7 @@ namespace msfastbuild
 			var Info = new ProcessStartInfo(FBuild, "-config \"" + BffPath + "\" -showdeps all");
 			Info.UseShellExecute = false;
 			Info.RedirectStandardOutput = true;
-			Info.StandardOutputEncoding = Encoding.UTF8;
+			Info.StandardOutputEncoding = Encoding.Default;
 			Info.WorkingDirectory = Path.GetDirectoryName(BffPath);
 
 			var Ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

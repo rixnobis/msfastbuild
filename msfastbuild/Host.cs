@@ -19,6 +19,38 @@ namespace msfastbuild
 		[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr Handler, bool Add);
 		[DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint Event, uint Group);
 
+		[DllImport("kernel32.dll")] static extern uint GetConsoleOutputCP();
+		[DllImport("kernel32.dll")] static extern bool SetConsoleOutputCP(uint CodePage);
+
+		// The compiler prints names of files in the code page of the console, and FASTBuild and ninja read them there. This runs one
+		// of them with the code page it expects.
+		public static int Run(ProcessStartInfo Info, Encoding Names, Action<string> Line)
+		{
+			Info.UseShellExecute = false;
+			Info.RedirectStandardOutput = true;
+			Info.StandardOutputEncoding = Names;
+			uint Before = GetConsoleOutputCP();
+			Encoding Own = Console.OutputEncoding;
+			// On a console, what is printed here has to change with it. Whoever reads a pipe expects no change.
+			if (Console.IsOutputRedirected) SetConsoleOutputCP((uint)Names.CodePage);
+			else Console.OutputEncoding = Names;
+			try
+			{
+				using (Process P = Process.Start(Info))
+				{
+					string Text;
+					while ((Text = P.StandardOutput.ReadLine()) != null) Line(Text);
+					Wait(P);
+					return P.ExitCode;
+				}
+			}
+			finally
+			{
+				if (!Console.IsOutputRedirected) Console.OutputEncoding = Own;
+				else if (Before != 0) SetConsoleOutputCP(Before);
+			}
+		}
+
 		// The host makes a named event and sets it to stop the build.
 		public static void Start(string EventName)
 		{
