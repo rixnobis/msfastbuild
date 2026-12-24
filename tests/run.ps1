@@ -257,8 +257,8 @@ echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</
 
     Fresh 'small' "cmake-prelink-$mode"
     Get-ChildItem | Remove-Item -Recurse
-    Set-Content CMakeLists.txt "cmake_minimum_required(VERSION 3.20)`nproject(exports CXX)`nadd_library(all SHARED all.cc)`nset_target_properties(all PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)`nadd_executable(use use.cc)`ntarget_link_libraries(use all)"
-    Set-Content all.cc 'int answer() { return 42; }'
+    Set-Content CMakeLists.txt "cmake_minimum_required(VERSION 3.20)`nproject(exports CXX)`nadd_library(lib SHARED lib.cc)`nset_target_properties(lib PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)`nadd_executable(use use.cc)`ntarget_link_libraries(use lib)"
+    Set-Content lib.cc 'int answer() { return 42; }'
     Set-Content use.cc "#include <cstdio>`nint answer();`nint main() { printf(`"%d\n`", answer()); }"
     cmake -A x64 . > cmake.log
     $file = (Get-ChildItem exports.sln*).Name
@@ -267,9 +267,9 @@ echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</
     Check 'all of it before MSBuild' @(Select-String '^\s+building |^Left to' first.log).Count 0
     Check 'the program runs' (& .\Release\use.exe) 42
     Check 'nothing left for Visual Studio' (Written 'devenv' { & $devenv $file /build 'Release|x64' }) 'rc=0'
-    Add-Content all.cc 'int other() { return 1; }'
+    Add-Content lib.cc 'int other() { return 1; }'
     Set-Content use.cc "#include <cstdio>`nint answer(); int other();`nint main() { printf(`"%d\n`", answer() + other()); }"
-    Check 'one more function' (Written 'second' { & $Tool @flags }) 'rc=0 all.dll all.lib all.obj use.exe use.obj'
+    Check 'one more function' (Written 'second' { & $Tool @flags }) 'rc=0 lib.dll lib.lib lib.obj use.exe use.obj'
     Check 'all of it before MSBuild' @(Select-String '^\s+building |^Left to' second.log).Count 0
     Check 'the program runs' (& .\Release\use.exe) 43
     Check 'nothing left for Visual Studio' (Written 'devenv2' { & $devenv $file /build 'Release|x64' }) 'rc=0'
