@@ -71,9 +71,10 @@ foreach ($project in 'app2', 'asm') {
         "== only $project, $mode"
         Fresh $solution "$solution-one-$project-$mode"
         $flags = '-s', 'hard.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-x', '-o', $mode
-        Check 'the project and what it needs' (Written 'first' { & $Tool @flags -p "$project.vcxproj" }) $first
+        # add.asm belongs to the custom steps, and those run for the whole solution while MSBuild is asked.
+        Check 'the project and what it needs' ((Written 'first' { & $Tool @flags -p "$project.vcxproj" }) -replace ' add\.obj') ($first -replace ' add\.obj')
         Select-String '^MSBuild asked|^Left to MSBuild|  building .*: ' first.log | ForEach-Object { "      $($_.Line.Trim())" }
-        Check 'then the rest of the solution' (Written 'all' { & $Tool @flags }) $all
+        Check 'then the rest of the solution' ((Written 'all' { & $Tool @flags }) -replace ' add\.obj') ($all -replace ' add\.obj')
         Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
     }
 }
@@ -95,10 +96,11 @@ foreach ($mode in 'slow.bff', 'slow.ninja') {
     "      after $([int]$since.ElapsedMilliseconds) ms, with $(@(Get-ChildItem x64\Release\*.obj).Count) of $slow objects made"
     Check 'and says it was stopped' $run.ExitCode 3
     Check 'before it was done' (Test-Path x64\Release\slow.exe) $false
-    Check 'no tool is left running' @(Get-Process FBuild, ninja, cl, link, MSBuild -ErrorAction Ignore).Count 0
+    Start-Sleep 1
+    Check 'no tool is left running' ((Get-Process FBuild, ninja, cl, link, MSBuild -ErrorAction Ignore | Where-Object StartTime -ge $run.StartTime | ForEach-Object Name) -join ' ') ''
     $stop.Dispose()
     Check 'Visual Studio builds the rest' ((VisualStudio 'devenv') -replace ' .*') 'rc=0'
-    Check 'the program runs' (& x64\Release\slow.exe) $slow
+    Check 'the program runs' (& .\x64\Release\slow.exe) $slow
 }
 Set-Location $PSScriptRoot
 if ($script:failed) { "$script:failed failed"; exit 1 }

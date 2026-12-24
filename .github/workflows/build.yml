@@ -45,6 +45,54 @@ jobs:
           name: msfastbuild
           path: out
 
+  extension:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get FASTBuild
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile "$env:RUNNER_TEMP\fastbuild.zip"
+          # It goes into the package.
+          if ((Get-FileHash "$env:RUNNER_TEMP\fastbuild.zip").Hash -ne '65EA2572275CD326116F39047F60008D8F90373AF1EB419C1CF1DE65379321AC') { throw 'Not the FASTBuild we know' }
+          Expand-Archive "$env:RUNNER_TEMP\fastbuild.zip" "$env:RUNNER_TEMP\fastbuild"
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build -c Release msfastbuild
+          if ($LASTEXITCODE) { exit 1 }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
+          & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" extension\extension.csproj /restore /nologo /v:m /p:Configuration=Release "/p:FBuildDir=$env:RUNNER_TEMP\fastbuild"
+          if ($LASTEXITCODE) { exit 1 }
+          [IO.Compression.ZipFile]::OpenRead((Resolve-Path extension\bin\Release\net48\msfastbuild.vsix)).Entries | ForEach-Object { "$($_.Length) $($_.FullName)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: extension/bin/Release/net48/msfastbuild.vsix
+      - name: Test without Visual Studio
+        shell: pwsh
+        run: |
+          dotnet build -c Release extension\test
+          & extension\test\bin\Release\net48\extensiontest.exe
+      - name: Test in Visual Studio
+        # Windows PowerShell can get at the automation object of a running program.
+        shell: powershell
+        run: tests\extension.ps1 -Vsix "$pwd\extension\bin\Release\net48\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\work"
+      - name: Draw the window
+        if: always()
+        shell: pwsh
+        run: |
+          & extension\test\bin\Release\net48\extensiontest.exe picture "$env:TEMP\FastBuild\FastBuildLog.log" "$env:RUNNER_TEMP\work\window.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extension-test
+          path: |
+            ${{ runner.temp }}\work\*.png
+            ${{ runner.temp }}\work\*.txt
+            ${{ runner.temp }}\work\*.xml
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
