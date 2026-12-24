@@ -1,0 +1,63 @@
+name: Large solutions
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Options for msfastbuild: -t, -x, -x -z, ninja'
+        default: '-x -z'
+      only:
+        description: 'redux, furnace or both'
+        default: 'both'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [redux, furnace]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: msfastbuild
+      - name: Build msfastbuild, get FASTBuild
+        shell: pwsh
+        run: |
+          dotnet build -c Release msfastbuild\msfastbuild
+          Invoke-WebRequest https://fastbuild.org/downloads/v1.15/FASTBuild-Windows-x64-v1.15.zip -OutFile fastbuild.zip
+          Expand-Archive fastbuild.zip fastbuild
+      - name: PCSX-Redux
+        if: matrix.name == 'redux' && inputs.only != 'furnace'
+        shell: pwsh
+        run: |
+          git -c core.longpaths=true clone -q --recursive --jobs 8 https://github.com/pcsx-redux/pcsx-redux.git large
+          cd large
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
+          & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" vsprojects\pcsx-redux.sln /nologo /v:q /t:Restore /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=x64
+          & ..\msfastbuild\tests\large.ps1 -Tool ..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\fastbuild\FBuild.exe)" -Solution vsprojects\pcsx-redux.sln -Mode '${{ inputs.mode }}' -Edit src\cdrom\iso9660-reader.cc
+      - name: Furnace
+        if: matrix.name == 'furnace' && inputs.only != 'redux'
+        shell: pwsh
+        run: |
+          git clone -q https://github.com/tildearrow/furnace.git large
+          cd large
+          git checkout -q dae1dda66
+          git submodule update -q --init --recursive
+          cmake -G "Visual Studio 18 2026" -A x64 -S . -B build -DWITH_DEMOS=OFF -DWITH_INSTRUMENTS=OFF -DWITH_WAVETABLES=OFF
+          if ($LASTEXITCODE) { exit 1 }
+          cd build
+          Get-ChildItem *.sln*
+          & ..\..\msfastbuild\tests\large.ps1 -Tool ..\..\msfastbuild\msfastbuild\bin\Release\net48\msfastbuild.exe -FBuild "$(Resolve-Path ..\..\fastbuild\FBuild.exe)" -Solution "$(Get-ChildItem *.sln* | Select-Object -First 1)" -Mode '${{ inputs.mode }}' -Edit ..\src\main.cpp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.name }}
+          path: |
+            ${{ env.TEMP }}\large-logs
+            large/**/large.bff*
+            large/**/large.ninja
