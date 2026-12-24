@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Tool, [Parameter(Mandatory)][string]$FBuild
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -prerelease -property installationPath
 $msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
 $devenv = "$vs\Common7\IDE\devenv.com"
-$logs = New-Item -ItemType Directory "$env:TEMP\large-logs" -Force
+$logs = New-Item -ItemType Directory "$env:RUNNER_TEMP\large-logs" -Force
 $script:failed = 0
 
 function Written($name, $most, $block) {
