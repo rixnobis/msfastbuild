@@ -17,6 +17,7 @@ This fork drives the MSBuild and CPPTasks of the newest installed Visual Studio 
 - Tool paths come from the project's ExecutablePath, so the VS 2017+ `Tools\MSVC\<version>\bin\Host*` layout works. ClangCl projects use `clang-cl.exe` with `.CompilerFamily = 'clang-cl'`.
 - `/MP` is dropped, relative paths in compiler and linker options are rooted at the project directory, and an ObjectFileName of the form `$(IntDir)prefix_%(Filename).obj` maps to `.CompilerOutputPrefix`.
 - `-t` (with `-o`) makes F5 and MSBuild see the FASTBuild as their own build, see "Visual Studio usage".
+- `-z` compiles with `/Z7` instead of `/Zi`, which FASTBuild needs to cache an object.
 - `-v 18` picks a Visual Studio major version. The VSIX is gone.
 - Custom build items and MASM/NASM items are reported as unsupported. Targets that NuGet packages add (copying DLLs next to the executable, for instance) are not run.
 

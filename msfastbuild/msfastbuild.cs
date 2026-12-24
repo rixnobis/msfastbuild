@@ -829,7 +829,8 @@ namespace msfastbuild
 				}
 
 				ToolTask Task = (ToolTask)Activator.CreateInstance(CPPTasksAssembly.GetType("Microsoft.Build.CPPTasks.Link"));
-				string LinkerOptions = GenerateTaskCommandLine(Task, new string[] { "OutputFile", "ProfileGuidedDatabase", "TrackerLogDirectory", "MinimalRebuildFromTracking", "BuildingInIDE" }, LinkDefinitions.Metadata);
+				bool Embedded = SetManifest(Task, ActiveProject);
+				string LinkerOptions = GenerateTaskCommandLine(Task, new string[] { "OutputFile", "ProfileGuidedDatabase", "TrackerLogDirectory", "MinimalRebuildFromTracking", "BuildingInIDE", "ManifestInput", Embedded ? "ManifestFile" : "" }, LinkDefinitions.Metadata);
 
 				if (!string.IsNullOrEmpty(CurrentProject.AdditionalLinkInputs))
 				{
@@ -1027,6 +1028,52 @@ namespace msfastbuild
 			return string.Join(";", Parts);
 		}
 
+		// What the Link target sets from properties and from the Manifest items, not from the Link items: without
+		// it the program has no manifest, so no UTF-8 code page, DPI awareness or UAC level either.
+		// True when the manifest goes into the program, which leaves no separate manifest file.
+		static bool SetManifest(ToolTask Task, Project P)
+		{
+			Action<string, object> Set = (Name, Value) =>
+			{
+				PropertyInfo Prop = Task.GetType().GetProperty(Name);
+				if (Prop != null) Prop.SetValue(Task, Value);
+			};
+			Func<string, bool> IsTrue = v => string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+			string Incremental = P.GetPropertyValue("LinkIncremental");
+			if (!string.IsNullOrEmpty(Incremental))
+				Set("LinkIncremental", IsTrue(Incremental));
+			if (!IsTrue(P.GetPropertyValue("GenerateManifest")))
+			{
+				Set("GenerateManifest", false);
+				return false;
+			}
+			Set("GenerateManifest", true);
+			if (!IsTrue(P.GetPropertyValue("EmbedManifest")))
+				return false;
+			Set("ManifestEmbed", true);
+
+			var Files = new List<string>();
+			Files.AddRange(P.ItemDefinitions["Link"].GetMetadataValue("ManifestInput").Split(';'));
+			Files.AddRange(P.GetItems("Manifest").Where(i => !IsTrue(i.GetMetadataValue("ExcludedFromBuild"))).Select(i => i.EvaluatedInclude));
+			ProjectItemDefinition Manifest;
+			if (P.ItemDefinitions.TryGetValue("Manifest", out Manifest))
+			{
+				Files.AddRange(Manifest.GetMetadataValue("AdditionalManifestFiles").Split(';'));
+				string Dir = P.GetPropertyValue("VCManifestDir");
+				if (string.IsNullOrEmpty(Dir))
+					Dir = P.GetPropertyValue("VCToolsInstallDir") + @"include\Manifest\";
+				string Dpi = Manifest.GetMetadataValue("EnableDPIAwareness");
+				if (IsTrue(Dpi)) Files.Add(Dir + "dpiaware.manifest");
+				else if (Dpi == "PerMonitorHighDPIAware") Files.Add(Dir + "PerMonitorHighDPIAware.manifest");
+				if (IsTrue(Manifest.GetMetadataValue("EnableSegmentHeap")) && File.Exists(Dir + "segmentheap.manifest"))
+					Files.Add(Dir + "segmentheap.manifest");
+			}
+			string[] Inputs = Files.Select(f => f.Trim()).Where(f => f.Length > 0).Select(f => ProjectDirRooted(P, f)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+			if (Inputs.Length > 0)
+				Set("ManifestInput", Inputs);
+			return true;
+		}
+
 		public static string GenerateTaskCommandLine(
 			ToolTask Task,
 			string[] PropertiesToSkip,
@@ -1075,7 +1122,10 @@ namespace msfastbuild
 
 			var GenCmdLineMethod = Task.GetType().GetRuntimeMethods().Where(meth => meth.Name == "GenerateCommandLine").First(); //Dubious
 			var Params = GenCmdLineMethod.GetParameters();
-			return GenCmdLineMethod.Invoke(Task, Params.Select(p => Type.Missing).ToArray()) as string;
+			string CommandLine = GenCmdLineMethod.Invoke(Task, Params.Select(p => Type.Missing).ToArray()) as string;
+			// A directory ends in \\" on the tool's command line. FASTBuild reads that as an escaped quote and loses
+			// track of the arguments after it, so a worker still gets /FI and /Fd, which name files of this machine.
+			return CommandLine?.Replace("\\\\\"", "/\"");
 		}
 	}
 
