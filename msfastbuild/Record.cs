@@ -53,7 +53,7 @@ namespace msfastbuild
 			foreach (string List in Directory.GetFiles(Dir, "*.in"))
 			{
 				string Project = null;
-				foreach (string Line in File.ReadAllLines(List))
+				foreach (string Line in File.ReadAllLines(List).SelectMany(l => l.StartsWith("P|") ? new[] { l } : l.Split(';')))
 				{
 					string[] P = Line.Split('|');
 					if (P[0] == "P")
@@ -65,7 +65,8 @@ namespace msfastbuild
 							foreach (string Kind in new[] { "Directory.Build.props", "Directory.Build.targets" }) Names.Add(Path.Combine(Up, Kind));
 					}
 					else if (Line.Length > 0 && Project != null)
-						Names.Add(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Project), Line)));
+						try { Names.Add(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Project), Line))); }
+						catch (Exception E) when (E is ArgumentException || E is NotSupportedException || E is PathTooLongException) { } // No file name, so no file.
 				}
 			}
 			File.WriteAllLines(Path.Combine(Dir, "inputs.txt"), new[] { Settings }.Concat(Names.Select(Stamp)));

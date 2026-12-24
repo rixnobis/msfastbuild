@@ -193,7 +193,15 @@ namespace msfastbuild
 			}
 
 			if (CommandLineOptions.Exact)
-				return RunExact();
+				try
+				{
+					return RunExact();
+				}
+				catch (Exception E) when (!CommandLineOptions.GenerateOnly)
+				{
+					Console.WriteLine("msfastbuild failed, so MSBuild builds alone: " + E);
+					return Track.RunMSBuild(null, null, null, Program.MSBuildPath, TrackTarget(), CommandLineOptions.Config, CommandLineOptions.Platform) ? 0 : 1;
+				}
 
 			List <string> ProjectsToBuild = new List<string>();
 			var SolutionReferences = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
