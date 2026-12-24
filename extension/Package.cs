@@ -133,7 +133,9 @@ namespace msfastbuild.Extension
 
 		void Print(string Line)
 		{
+#pragma warning disable VSTHRD010 // This one method is for any thread.
 			RawPane.OutputStringThreadSafe(Line + "\r\n");
+#pragma warning restore VSTHRD010
 		}
 
 		void OpenPane()
