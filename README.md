@@ -48,7 +48,7 @@ If you don't use `-t`, you can still start the debugger on what FASTBuild built:
 | `-c NAME`, `-f NAME` | Configuration and platform. Default: `Debug` and `Win32`. |
 | `-o FILE` | Write all projects into this one `.bff` file. |
 | `-t` | With `-o`: let MSBuild write its tracking files afterwards. |
-| `-z` | Compile with `/Z7` where the project asks for `/Zi` or `/ZI`. FASTBuild can only cache objects that hold their own debug information. |
+| `-z` | Compile with `/Z7` where the project asks for `/Zi` or `/ZI`. FASTBuild can only cache objects that hold their own debug information. Files with a precompiled header stay as they are, or Visual Studio could not use the header afterwards. |
 | `-a"ARGS"` | Arguments for FASTBuild. Default: `-dist`. For the cache, use `-a"-cache"` together with `-z`. |
 | `-b FILE` | Path of `FBuild.exe`. |
 | `-g` | Write the `.bff` file and stop. |

@@ -147,15 +147,15 @@ namespace msfastbuild
 			var Options = new List<string>();
 			var Files = new List<string>();
 			string Fo = "", Fp = null;
-			bool Create = false, Use = false;
+			bool Create = C.Args.Any(a => Is(a, "Yc")), Use = C.Args.Any(a => Is(a, "Yu"));
+			// Visual Studio compiles with /Zi after this, and that can't use a precompiled header made with /Z7.
+			Z7 = Z7 && !Create && !Use;
 			for (int I = 0; I < C.Args.Count; I++)
 			{
 				string A = C.Args[I];
 				if (!IsOption(A)) { Files.Add(Rooted(C, A)); continue; }
 				if (Is(A, "Fo")) { Fo = After(A, "Fo"); continue; }
 				if (Is(A, "MP") || Is(A, "errorReport") || Is(A, "FS")) continue;
-				if (Is(A, "Yc")) Create = true;
-				if (Is(A, "Yu")) Use = true;
 				if (Is(A, "interface") || Is(A, "internalPartition") || Is(A, "exportHeader") || Is(A, "scanDependencies") || Is(A, "clr"))
 					throw new NotSupportedException(A + " in " + C.Cwd);
 				if (Z7 && A.Length == 3 && (Is(A, "Zi") || Is(A, "ZI"))) A = "/Z7";
@@ -265,6 +265,10 @@ namespace msfastbuild
 						S.Inputs.Add(Found ?? Places[0]);
 				}
 			}
+			// The linker is always told where to put an import library, but a program seldom has one.
+			var Used = new HashSet<string>(P.Steps.SelectMany(s => s.Inputs), StringComparer.OrdinalIgnoreCase);
+			foreach (Step S in P.Steps.Where(s => s.Kind == StepKind.Program && s.ImportLibrary != null && !Used.Contains(s.ImportLibrary)))
+				S.ImportLibrary = null;
 		}
 	}
 }

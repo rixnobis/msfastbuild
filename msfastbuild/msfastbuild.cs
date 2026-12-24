@@ -1289,6 +1289,8 @@ namespace msfastbuild
 			IEnumerable<ProjectMetadata> MetaDataList)
 		{
 			string ProjectDir = CurrentProject.Proj.DirectoryPath;
+			// Visual Studio compiles with /Zi after this, and that can't use a precompiled header made with /Z7.
+			bool Z7 = CommandLineOptions.Z7 && !MetaDataList.Any(m => m.Name == "PrecompiledHeader" && (m.EvaluatedValue == "Create" || m.EvaluatedValue == "Use"));
 			foreach (ProjectMetadata MetaData in MetaDataList)
 			{
 				if (PropertiesToSkip.Contains(MetaData.Name))
@@ -1298,14 +1300,14 @@ namespace msfastbuild
 				if (MatchingProps.Any() && !string.IsNullOrEmpty(MetaData.EvaluatedValue))
 				{
 					string EvaluatedValue = MetaData.EvaluatedValue.Trim();
-					if (CommandLineOptions.Z7 && MetaData.Name == "DebugInformationFormat" &&
+					if (Z7 && MetaData.Name == "DebugInformationFormat" &&
 						(EvaluatedValue == "ProgramDatabase" || EvaluatedValue == "EditAndContinue"))
 						EvaluatedValue = "OldStyle";
 					if (MetaData.Name == "AdditionalDependencies" && !string.IsNullOrEmpty(CommandLineOptions.OneBff))
 						EvaluatedValue = string.Join(";", EvaluatedValue.Split(';').Where(n => !IsNodeName(n.Trim())));
 					if (PathProperties.Contains(MetaData.Name))
 						EvaluatedValue = RootPathList(ProjectDir, EvaluatedValue, MetaData.Name == "AdditionalDependencies");
-					if (CommandLineOptions.Z7 && MetaData.Name == "ProgramDataBaseFileName" && EvaluatedValue.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase))
+					if (Z7 && MetaData.Name == "ProgramDataBaseFileName" && EvaluatedValue.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase))
 						Track.Pdbs[ProjectDirRooted(CurrentProject.Proj, EvaluatedValue)] = CompilerExecutable(CurrentProject.Proj);
 					if (FileOutputProperties.Contains(MetaData.Name) && EvaluatedValue.IndexOfAny(new[] { '%', '$', '"', ';' }) < 0)
 						NeedDirOf(ProjectDirRooted(CurrentProject.Proj, EvaluatedValue));
