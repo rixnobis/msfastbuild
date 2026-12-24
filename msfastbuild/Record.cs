@@ -198,7 +198,7 @@ namespace msfastbuild
 						default: AddLink(C, P); break;
 					}
 				}
-				catch (NotSupportedException E)
+				catch (Exception E) when (E is NotSupportedException || E is ArgumentException || E is PathTooLongException)
 				{
 					P.Skipped.Add(E.Message);
 					P.Left.UnionWith(OutputsOf(C));
@@ -251,6 +251,8 @@ namespace msfastbuild
 		// Where a call of the compiler puts its objects.
 		static IEnumerable<string> OutputsOf(Call C)
 		{
+			var Linked = C.Args.Where(a => IsOption(a)).SelectMany(a => new[] { "OUT:", "IMPLIB:" }.Where(n => string.Compare(a, 1, n, 0, n.Length, StringComparison.OrdinalIgnoreCase) == 0).Select(n => a.Substring(1 + n.Length).Trim('"'))).ToList();
+			if (Linked.Count > 0) return Linked.Where(n => n.IndexOfAny(Path.GetInvalidPathChars()) < 0).Select(n => Rooted(C, n)).ToList();
 			string Fo = C.Args.Where(a => Is(a, "Fo")).Select(a => After(a, "Fo")).LastOrDefault() ?? "";
 			if (Fo.Length > 0 && !Fo.EndsWith("\\") && !Fo.EndsWith("/")) return new[] { Rooted(C, Fo) };
 			return C.Args.Where(a => !IsOption(a) && a.IndexOfAny(Path.GetInvalidPathChars()) < 0 && a.LastIndexOf(':') <= 1).Select(a => Rooted(C, Fo + Path.GetFileNameWithoutExtension(a) + ".obj")).ToList();
@@ -423,6 +425,16 @@ namespace msfastbuild
 			P.Steps.Add(S);
 		}
 
+		// In the order in which the linker finds them, which is that of the file system.
+		static IEnumerable<string> Matching(Call C, string Pattern)
+		{
+			int At = Pattern.LastIndexOfAny(new[] { '\\', '/' }) + 1;
+			string Dir = Pattern.Substring(0, At);
+			if (Dir.IndexOfAny(new[] { '*', '?' }) >= 0) throw new NotSupportedException(Pattern + " in " + C.Cwd);
+			Dir = Rooted(C, Dir);
+			return Directory.Exists(Dir) ? Directory.GetFiles(Dir, Pattern.Substring(At)) : new string[0];
+		}
+
 		static readonly string[] LinkPaths = { "OUT:", "IMPLIB:", "PDB:", "PDBSTRIPPED:", "MAP:", "DEF:", "ILK:", "LIBPATH:", "MANIFESTFILE:", "MANIFESTINPUT:", "LTCGOUT:", "PGD:", "NATVIS:", "STUB:", "IDLOUT:", "WINMDFILE:", "SOURCELINK:" };
 
 		static void AddLink(Call C, Plan P)
@@ -430,7 +442,14 @@ namespace msfastbuild
 			Step S = NewStep(C, Path.GetFileNameWithoutExtension(C.Tool).ToLowerInvariant().Contains("lib") ? StepKind.Library : StepKind.Program);
 			foreach (string A in C.Args)
 			{
-				if (!IsOption(A)) { S.Inputs.Add(A); continue; } // Looked up in FindLibraries, when all outputs are known.
+				if (!IsOption(A))
+				{
+					// Looked up in FindLibraries, when all outputs are known. vcpkg has projects link with ...\lib\*.lib.
+					if (A.IndexOfAny(new[] { '*', '?' }) >= 0) S.Inputs.AddRange(Matching(C, A));
+					else if (A.IndexOfAny(Path.GetInvalidPathChars()) >= 0) throw new NotSupportedException(A + " in " + C.Cwd);
+					else S.Inputs.Add(A);
+					continue;
+				}
 				string Upper = A.ToUpperInvariant();
 				if (Upper.StartsWith("/ERRORREPORT")) continue;
 				if (Upper == "/DLL" || Upper == "-DLL") S.Kind = StepKind.Dll;
@@ -456,13 +475,15 @@ namespace msfastbuild
 			{
 				var Dirs = new[] { S.Directory }.Concat(S.Options.Where(o => o.StartsWith("/LIBPATH:")).Select(o => o.Substring(9))).ToList();
 				var Names = S.Inputs;
+				string[] More = S.Environment.Where(e => e.StartsWith("LIB=")).SelectMany(e => e.Substring(4).Split(';')).Where(d => d.Length > 0).ToArray();
 				string FirstLibrary = Names.FirstOrDefault(n => n.EndsWith(".lib", StringComparison.OrdinalIgnoreCase));
 				S.LibrariesFirst = FirstLibrary != null && !Dirs.Any(d => Made.Contains(Path.GetFullPath(Path.Combine(d, FirstLibrary.Replace('/', '\\')))));
 				S.Inputs = new List<string>();
 				foreach (string Name in Names)
 				{
 					var Places = Dirs.Select(d => Path.GetFullPath(Path.Combine(d, Name.Replace('/', '\\')))).ToList();
-					string Found = Places.FirstOrDefault(p => Made.Contains(p) || File.Exists(p));
+					// The "library directories" of the project come last, together with those of Visual Studio.
+					string Found = Places.FirstOrDefault(p => Made.Contains(p) || File.Exists(p)) ?? More.Select(d => Path.Combine(d, Name)).FirstOrDefault(Made.Contains);
 					if (Found == null && Name.IndexOfAny(new[] { '\\', '/' }) < 0 && Name.EndsWith(".lib", StringComparison.OrdinalIgnoreCase))
 						S.SystemLibraries.Add(Name);
 					else

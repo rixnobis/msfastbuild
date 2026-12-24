@@ -205,6 +205,33 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
 }
 
+# Every library in a directory, as vcpkg has it, and a library in the "library directories" of the project.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== libraries by pattern, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-pattern-$mode"
+    $null = Written 'before' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
+    $null = mkdir ext; Move-Item x64\Release\biglibraryname1234.lib ext\one.lib; Remove-Item x64, app -Recurse -ErrorAction Ignore
+    $app = Get-Content app.vcxproj -Raw
+    $apart = $app.Replace('</Project></ProjectReference>', '</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>')
+    $apart.Replace('<Link>', '<Link><AdditionalDependencies>$(ProjectDir)ext\*.lib;%(AdditionalDependencies)</AdditionalDependencies>') | Set-Content app.vcxproj -NoNewline
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' first.log).Count 0
+    Check 'the program runs' (& .\x64\Release\app.exe) 7
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    (Get-Item ext\one.lib).LastWriteTimeUtc = [DateTime]::UtcNow
+    Check 'the library is newer' (VisualStudio 'newer') 'rc=0 app.exe'
+
+    $apart.Replace('<Link>', '<Link><AdditionalDependencies>biglibraryname1234.lib;%(AdditionalDependencies)</AdditionalDependencies>').Replace('<OutDir>', '<LibraryPath>x64\$(Configuration);$(LibraryPath)</LibraryPath><OutDir>') | Set-Content app.vcxproj -NoNewline
+    Remove-Item x64 -Recurse
+    Check 'library directories of the project' ((Written 'dirs' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' dirs.log).Count 0
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+    Add-Content b.cc '// edited'
+    Check 'the library is built again and the program with it' (VisualStudio 'edited') 'rc=0 app.exe b.obj biglibraryname1234.lib'
+}
+
 # An event between compiling and linking. CMake has one for libraries that export everything: it reads the objects and writes the .def file.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== pre-link event, $mode"

@@ -284,6 +284,13 @@ static class Program
 			else if (IsOption(Arg, "DEFAULTLIB:")) Name = Arg.Substring(12).Trim('"');
 			else if (IsOption(Arg, "ORDER:@")) Name = Arg.Substring(8).Trim('"');
 			else if (Arg.Length == 0 || Arg[0] == '/' || Arg[0] == '-') continue;
+			else if (Arg.IndexOfAny(new[] { '*', '?' }) >= 0)
+			{
+				int At = Arg.LastIndexOfAny(new[] { '\\', '/' }) + 1;
+				string Dir = Path.Combine(Environment.CurrentDirectory, Arg.Substring(0, At));
+				if (Directory.Exists(Dir)) Inputs.AddRange(Directory.GetFiles(Dir, Arg.Substring(At)).Select(Path.GetFullPath));
+				continue;
+			}
 			string Found = new[] { Name }.Concat(LibDirs.Select(d => Path.Combine(d, Name))).FirstOrDefault(File.Exists);
 			if (Found != null || Name == Arg) Inputs.Add(Path.GetFullPath(Found ?? Name));
 		}
