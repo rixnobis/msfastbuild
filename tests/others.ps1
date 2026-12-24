@@ -32,6 +32,7 @@ if ($Compare) {
     $aside = "$(Split-Path $pwd)\others-pristine"
     robocopy . $aside /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     Written 'reference' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
+    Written 'reference-again' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
     robocopy . "$Logs\reference" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     robocopy $aside . /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     "      and put back: $(@(Get-ChildItem . -Recurse -File -Include *.obj, *.tlog).Count) objects and tracking files left"

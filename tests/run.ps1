@@ -190,6 +190,41 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'the event ran once more' ((Get-Content events.txt) -join ',') 'small Release,small Release'
 }
 
+# An event between compiling and linking. CMake has one for libraries that export everything: it reads the objects and writes the .def file.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== pre-link event, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-prelink-$mode"
+    (Get-Content app.vcxproj -Raw).Replace('<Link>', '<PreLinkEvent><Command>if not exist "$(IntDir)main.obj" exit /b 3
+echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</Command></PreLinkEvent><Link>') | Set-Content app.vcxproj -NoNewline
+    $env:MSFB_TEST = 'yes'
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' first.log).Count 0
+    Check 'the event ran before linking, and once for MSBuild' ((Get-Content links.txt) -join ',') "linked yes a;b&c 'd' 100%,linked yes a;b&c 'd' 100%"
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    Remove-Item Env:MSFB_TEST
+
+    Fresh 'small' "cmake-prelink-$mode"
+    Get-ChildItem | Remove-Item -Recurse
+    Set-Content CMakeLists.txt "cmake_minimum_required(VERSION 3.20)`nproject(exports CXX)`nadd_library(all SHARED all.cc)`nset_target_properties(all PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)`nadd_executable(use use.cc)`ntarget_link_libraries(use all)"
+    Set-Content all.cc 'int answer() { return 42; }'
+    Set-Content use.cc "#include <cstdio>`nint answer();`nint main() { printf(`"%d\n`", answer()); }"
+    cmake -A x64 . > cmake.log
+    $file = (Get-ChildItem exports.sln*).Name
+    $flags = '-s', $file, '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build of a CMake solution' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building |^Left to' first.log).Count 0
+    Check 'the program runs' (& .\Release\use.exe) 42
+    Check 'nothing left for Visual Studio' (Written 'devenv' { & $devenv $file /build 'Release|x64' }) 'rc=0'
+    Add-Content all.cc 'int other() { return 1; }'
+    Set-Content use.cc "#include <cstdio>`nint answer(); int other();`nint main() { printf(`"%d\n`", answer() + other()); }"
+    Check 'one more function' (Written 'second' { & $Tool @flags }) 'rc=0 all.dll all.lib all.obj use.exe use.obj'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building |^Left to' second.log).Count 0
+    Check 'the program runs' (& .\Release\use.exe) 43
+    Check 'nothing left for Visual Studio' (Written 'devenv2' { & $devenv $file /build 'Release|x64' }) 'rc=0'
+}
+
 # An event that runs a program of the same solution.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== pre-build event with a program, $mode"

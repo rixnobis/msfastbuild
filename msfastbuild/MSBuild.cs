@@ -86,7 +86,7 @@ namespace msfastbuild
 		static readonly string[] Names = { "cl.exe", "link.exe", "lib.exe", "rc.exe", "clang-cl.exe", "lld-link.exe", "llvm-lib.exe", "llvm-rc.exe" };
 
 		// Copies of fbtrack.exe under the names of the tools, and the properties that point MSBuild there.
-		static string Tools()
+		public static string StandIns()
 		{
 			string Stub = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fbtrack.exe");
 			// Not beside this program, which may be where nobody can write. A running copy can't be replaced, so each version has its own.
@@ -94,6 +94,12 @@ namespace msfastbuild
 			Directory.CreateDirectory(Dir);
 			foreach (string Name in Names.Select(n => Path.Combine(Dir, n)).Where(n => !File.Exists(n)))
 				File.Copy(Stub, Name);
+			return Dir;
+		}
+
+		static string Tools()
+		{
+			string Dir = StandIns();
 			return string.Concat(new[] { "CL", "Link", "Lib", "RC" }.Select(t => " \"/p:" + t + "ToolPath=" + Escape(Dir) + "\""))
 				+ " /p:CLDeleteOutputOnExecute=false";
 		}

@@ -232,10 +232,15 @@ namespace msfastbuild
 			if (!O.GenerateOnly && !File.Exists(Unfinished))
 				File.WriteAllText(Unfinished, "");
 			string Manifest;
+			Record.RunFirst(P, Output, MSBuild.StandIns());
+			string FirstEnv = Output + ".env";
+			if (!O.GenerateOnly && P.Steps.Any(s => s.Before != null))
+				File.WriteAllLines(FirstEnv, Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().Select(e => e.Key + "=" + e.Value));
 			if (Output.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase))
 				Manifest = RunNinja(O, P, Output, One != null, Wanted);
 			else
 				Manifest = RunFastBuild(O, P, Output, One != null, Wanted);
+			File.Delete(FirstEnv);
 			if (O.GenerateOnly)
 				return 0;
 			// MSBuild looks for the object. If only that is left, it would compile everything against a header that isn't there.

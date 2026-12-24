@@ -10,7 +10,7 @@ using System.IO;
 using System.Linq;
 public static class Tlogs {
     static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
-    // "read cl DIRECTORY SOURCE" -> files
+    // "read<cl<DIRECTORY<SOURCE" -> files
     public static Dictionary<string, HashSet<string>> Load(string Top) {
         var All = new Dictionary<string, HashSet<string>>(NoCase);
         foreach (string Log in Directory.EnumerateFiles(Top, "*.tlog", SearchOption.AllDirectories)) {
@@ -18,7 +18,7 @@ public static class Tlogs {
             string Kind = Name.Contains(".read.") ? "read" : Name.Contains(".write.") ? "write" : null;
             if (Kind == null) continue;
             string Tool = new string(Name.TakeWhile(char.IsLetter).ToArray());
-            string Key = Kind + " " + Tool + " " + Path.GetDirectoryName(Log).Substring(Top.Length).TrimStart('\\') + " ";
+            string Key = Kind + "<" + Tool + "<" + Path.GetDirectoryName(Log).Substring(Top.Length).TrimStart('\\') + "<";
             var Now = new List<HashSet<string>>();
             foreach (string L in File.ReadLines(Log)) {
                 if (L.Length == 0 || L[0] == '#') continue;
@@ -47,8 +47,11 @@ public static class Tlogs {
     }
     public static string[] Missing(Dictionary<string, HashSet<string>> Want, Dictionary<string, HashSet<string>> Have) {
         var R = new List<string>();
+        // For a source that others include, MSBuild also lists what those read.
+        var Included = new HashSet<string>(Want.SelectMany(w => w.Value.Where(f => !w.Key.EndsWith("<" + f, StringComparison.OrdinalIgnoreCase))), NoCase);
         foreach (var W in Want) {
             HashSet<string> H;
+            if (W.Key.StartsWith("read<cl") && Included.Contains(W.Key.Split('<')[3])) continue;
             if (!Have.TryGetValue(W.Key, out H)) { R.Add("entry\t" + W.Key + "\t" + W.Value.Count); continue; }
             foreach (string F in W.Value) if (!H.Contains(F) && Counts(F)) R.Add("file\t" + W.Key + "\t" + F);
         }
@@ -60,7 +63,7 @@ $want_ = [Tlogs]::Load((Resolve-Path $Want).Path); $have_ = [Tlogs]::Load((Resol
 function Report($title, $lines, $most = $Most) {
     "== ${title}: $($lines.Count)"
     $lines | ForEach-Object {
-        $p = $_ -split "`t"; $k = $p[1] -split ' ', 4
+        $p = $_ -split "`t"; $k = $p[1] -split '<'
         [pscustomobject]@{ Group = "$($p[0]) $($k[0]) $($k[1])$(if ($p[0] -eq 'file') { ' ' + [IO.Path]::GetExtension($p[2]).ToLower() })"; Root = $k[2..3] -join ' '; File = $p[2] }
     } | Group-Object Group | Sort-Object Count -Descending | ForEach-Object {
         "   $($_.Count) $($_.Name)"

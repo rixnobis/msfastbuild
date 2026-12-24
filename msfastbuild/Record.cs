@@ -33,6 +33,8 @@ namespace msfastbuild
 			+ "  <Target Name=\"MsfastbuildRecordExcluded\" BeforeTargets=\"ClCompile\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).out\" Overwrite=\"true\" Lines=\"$([MSBuild]::Escape('$(ExcludePath)'))\" />\n  </Target>\n"
 			// Pre-build events may write headers, so they have to run before every build.
 			+ "  <Target Name=\"MsfastbuildRecordEvents\" AfterTargets=\"PreBuildEvent\" Condition=\"'$(PreBuildEventUseInBuild)' != 'false'\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).event\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)\" Condition=\"'%(PreBuildEvent.Command)' != ''\" />\n  </Target>\n"
+			// Pre-link events read the objects and may write what the linker reads, so they become a part of the link.
+			+ "  <Target Name=\"MsfastbuildRecordPreLink\" BeforeTargets=\"Link;Lib\">\n    <PropertyGroup><MsfastbuildPreLink>%(PreLinkEvent.Command)</MsfastbuildPreLink></PropertyGroup>\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).prelink\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(TargetPath);$([MSBuild]::Escape('$(MsfastbuildPreLink)'))\" Condition=\"'$(MsfastbuildPreLink)' != ''\" />\n  </Target>\n"
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
 			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'))|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(TLogLocation)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
@@ -212,9 +214,38 @@ namespace msfastbuild
 				P.Left.UnionWith(S.Outputs);
 			}
 			P.Steps.RemoveAll(s => Imports.Contains(s.Output));
+			foreach (string Name in Directory.GetFiles(Dir, "*.prelink"))
+			{
+				string[] Lines = File.ReadAllLines(Name), L = Lines[0].Split('|');
+				string Command = string.Join("\r\n", Lines.Skip(1));
+				if (Command.Trim().Length == 0) continue;
+				Step S = L[1].Length == 0 ? null : P.Steps.FirstOrDefault(s => !s.Compiles && Same(s.Output, Path.GetFullPath(L[1])));
+				if (S != null) { S.Before = Command; continue; }
+				foreach (Step Other in P.Steps.Where(s => !s.Compiles && Same(s.Directory.TrimEnd('\\'), Path.GetDirectoryName(L[0]))).ToList())
+				{
+					P.Skipped.Add(Other.Output + " may have a pre-link event");
+					P.Left.UnionWith(Other.Outputs);
+					P.Steps.Remove(Other);
+				}
+			}
 			FindLibraries(P);
 			P.Settle();
 			return P;
+		}
+
+		// Has fbtrack run the pre-link events in front of the linker, just as MSBuild does: with the objects there, and only when
+		// something is linked. The environment they expect is in a file for the time of the build.
+		public static void RunFirst(Plan P, string Output, string StandIns)
+		{
+			foreach (Step S in P.Steps.Where(s => s.Before != null))
+			{
+				string Text = "@echo off\r\n" + (S.Before.Any(c => c > 127) || S.Directory.Any(c => c > 127) ? "chcp 65001 >nul\r\n" : "") + "cd /d \"" + S.Directory.Replace("%", "%%") + "\"\r\nsetlocal\r\nset errorlevel=dummy\r\nset errorlevel=\r\n" + S.Before + "\r\n:VCEnd\r\nexit %errorlevel%\r\n";
+				S.Before = Output + ".prelink-" + Program.Name(S.Output.ToLowerInvariant()) + ".cmd";
+				File.WriteAllText(S.Before, Text, new System.Text.UTF8Encoding(false));
+				S.Behind = S.Tool;
+				S.Tool = Path.Combine(StandIns, Path.GetFileName(S.Tool));
+				S.Environment = S.Environment.Concat(new[] { "MSFB_FIRST=" + S.Before, "MSFB_FIRST_ENV=" + Output + ".env", "MSFB_TOOL=" + S.Behind }).ToList();
+			}
 		}
 
 		// Where a call of the compiler puts its objects.

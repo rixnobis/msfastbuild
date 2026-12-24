@@ -23,6 +23,7 @@ namespace msfastbuild
 		public string Call; // Stands for the options and environment MSBuild used, to see later whether it still uses them.
 		public bool LibrariesFirst; // Whether libraries from elsewhere come before what other steps make.
 		public string Precompiled; // The .pch: a second output of Precompile, an input of a Compile that uses it.
+		public string Before, Behind; // A command file to run first, with the tool standing behind Tool then. See Record.RunFirst.
 		public string ImportLibrary; // A second output of Dll, sometimes of Program.
 
 		public bool Compiles { get { return Kind <= StepKind.Resource; } }

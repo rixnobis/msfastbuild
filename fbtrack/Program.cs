@@ -34,6 +34,9 @@ static class Program
 	{
 		string Self = Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName);
 		string Raw = SkipProgramName(Environment.CommandLine);
+		string First = Environment.GetEnvironmentVariable("MSFB_FIRST");
+		if (!string.IsNullOrEmpty(First))
+			return After(First, Environment.GetEnvironmentVariable("MSFB_TOOL"), Raw);
 		LoadManifest(Environment.GetEnvironmentVariable("MSFB_MANIFEST"));
 		string Real = OnPath(Self);
 		if (Real == null)
@@ -58,6 +61,31 @@ static class Program
 			Console.WriteLine("  calling the real " + Self + ": " + E.Message);
 			return Run(Real, Raw);
 		}
+	}
+
+	// Called by FASTBuild or ninja: a pre-link event, and then the linker.
+	static int After(string First, string Real, string Raw)
+	{
+		var Info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c \"\"" + First + "\"\"") { UseShellExecute = false };
+		string Env = Environment.GetEnvironmentVariable("MSFB_FIRST_ENV");
+		if (File.Exists(Env))
+			foreach (string Line in File.ReadAllLines(Env))
+			{
+				// What is set already comes from MSBuild. Windows has variables that start with an equals sign.
+				int At = Line.IndexOf('=', Line.Length > 0 ? 1 : 0);
+				if (At > 0 && Line[0] != '=' && !Info.EnvironmentVariables.ContainsKey(Line.Substring(0, At))) Info.EnvironmentVariables[Line.Substring(0, At)] = Line.Substring(At + 1);
+			}
+		foreach (string Name in new[] { "MSFB_FIRST", "MSFB_FIRST_ENV", "MSFB_TOOL" }) Info.EnvironmentVariables.Remove(Name);
+		using (Process P = Process.Start(Info))
+		{
+			P.WaitForExit();
+			if (P.ExitCode != 0)
+			{
+				Console.WriteLine("The pre-link event " + First + " ended with " + P.ExitCode + ".");
+				return P.ExitCode;
+			}
+		}
+		return Run(Real, Raw);
 	}
 
 	static int Pass(string Self, string Real, string Raw, List<string> Args)
