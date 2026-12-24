@@ -1305,6 +1305,8 @@ namespace msfastbuild
 						EvaluatedValue = string.Join(";", EvaluatedValue.Split(';').Where(n => !IsNodeName(n.Trim())));
 					if (PathProperties.Contains(MetaData.Name))
 						EvaluatedValue = RootPathList(ProjectDir, EvaluatedValue, MetaData.Name == "AdditionalDependencies");
+					if (CommandLineOptions.Z7 && MetaData.Name == "ProgramDataBaseFileName" && EvaluatedValue.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase))
+						Track.Pdbs[ProjectDirRooted(CurrentProject.Proj, EvaluatedValue)] = CompilerExecutable(CurrentProject.Proj);
 					if (FileOutputProperties.Contains(MetaData.Name) && EvaluatedValue.IndexOfAny(new[] { '%', '$', '"', ';' }) < 0)
 						NeedDirOf(ProjectDirRooted(CurrentProject.Proj, EvaluatedValue));
 					if(MetaData.Name == "AdditionalIncludeDirectories")

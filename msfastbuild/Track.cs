@@ -18,6 +18,31 @@ namespace msfastbuild
 		// FASTBuild's node for a precompiled header is the .pch; MSBuild knows it by the object made with it.
 		public static readonly Dictionary<string, string> PchObjects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+		// The .pdb files the projects ask for with /Zi, and a compiler to make them. Built with /Z7 (-z), nothing writes them, and
+		// MSBuild misses them as outputs; it also deletes a .pch whose .pdb is gone.
+		public static readonly Dictionary<string, string> Pdbs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+		static void MakePdbs()
+		{
+			string Dir = Path.Combine(Path.GetTempPath(), "msfastbuild" + Process.GetCurrentProcess().Id);
+			Directory.CreateDirectory(Dir);
+			string Empty = Path.Combine(Dir, "empty.cpp");
+			File.WriteAllText(Empty, "");
+			System.Threading.Tasks.Parallel.ForEach(Pdbs.Where(p => !File.Exists(p.Key)), new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 8 }, P =>
+			{
+				Directory.CreateDirectory(Path.GetDirectoryName(P.Key));
+				var Info = new ProcessStartInfo(P.Value, "/nologo /c /Zi \"/Fd" + P.Key + "\" \"/Fo" + Path.Combine(Dir, Guid.NewGuid() + ".obj") + "\" \"" + Empty + "\"");
+				Info.UseShellExecute = false;
+				Info.RedirectStandardOutput = true;
+				using (Process C = Process.Start(Info))
+				{
+					C.StandardOutput.ReadToEnd();
+					C.WaitForExit();
+				}
+			});
+			Directory.Delete(Dir, true);
+		}
+
 		// Project directory and tracking directory, for every project, also those FASTBuild leaves to MSBuild.
 		public static readonly HashSet<string> Projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -36,6 +61,8 @@ namespace msfastbuild
 		public static bool RunMSBuild(string Manifest, string Calls, string Targets, string MSBuild, string Target, string Config, string Platform)
 		{
 			string Arguments = "\"" + Target + "\" /m /nr:false /nologo /v:m \"/p:Configuration=" + Config + "\" \"/p:Platform=" + Platform + "\"";
+			if (Manifest != null)
+				MakePdbs();
 			if (Manifest != null || Calls != null)
 			{
 				string ToolDir = CopyStub();
@@ -108,6 +135,15 @@ namespace msfastbuild
 			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
 		}
 
+		static void SplitLine(string Line, out int Indent, out string Kind, out string Name)
+		{
+			string Text = Line.TrimStart(' ');
+			int Space = Text.IndexOf(' ');
+			Indent = Line.Length - Text.Length;
+			Kind = Space < 0 ? Text : Text.Substring(0, Space);
+			Name = Space < 0 ? "" : DriveMap.FromDrive(Text.Substring(Space + 1));
+		}
+
 		// `FBuild -showdeps` prints the dependency database as a tree, two spaces per level:
 		//   Object <path>
 		//     Static            compiler, source
@@ -128,71 +164,13 @@ namespace msfastbuild
 			foreach (var T in Tools)
 				Lines.Append("T\t" + T.Key + "\t" + T.Value + "\n");
 
-			int Count = 0, Level = 0;
-			string Object = null, Source = null, Section = "";
-			bool Usable = false;
-			var Deps = new List<int>();
-			Action Flush = () =>
-			{
-				string Dir;
-				if (Object != null && Source != null && Usable && FindDir(Object, out Dir))
-				{
-					string PchObject;
-					bool IsPch = PchObjects.TryGetValue(Object, out PchObject);
-					Lines.Append("C\t" + (IsPch ? PchObject : Object) + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Object : "") + "\n");
-					Count++;
-				}
-				Object = null;
-			};
-
-			var Kept = new StringBuilder(); // For a look when something is rebuilt for no visible reason.
+			int Count = 0;
+			var Output = new List<string>();
 			using (Process P = Process.Start(Info))
 			{
 				string Line;
 				while ((Line = P.StandardOutput.ReadLine()) != null)
-				{
-					Kept.Append(Line + "\n");
-					string Text = Line.TrimStart(' ');
-					int Indent = Line.Length - Text.Length;
-					int Space = Text.IndexOf(' ');
-					string Kind = Space < 0 ? Text : Text.Substring(0, Space);
-					string Name = Space < 0 ? "" : DriveMap.FromDrive(Text.Substring(Space + 1));
-
-					if (Object != null && Indent <= Level)
-						Flush();
-					if (Object != null)
-					{
-						if (Indent == Level + 2)
-							Section = Text;
-						else if (Indent == Level + 4 && Section == "Static" && Kind == "File")
-							Source = Name;
-						else if (Indent == Level + 4 && (Section == "Dynamic" && Kind == "File" || Section == "Static" && Kind == "Object")) // The latter is a .pch.
-						{
-							int Id;
-							if (!Ids.TryGetValue(Name, out Id))
-							{
-								Ids[Name] = Id = Ids.Count;
-								FileLines.Append("F\t" + Name + "\n");
-							}
-							Deps.Add(Id);
-						}
-						else if (Indent == Level + 4 && Section != "PreBuild" && Kind != "Compiler")
-							Usable = false;
-						continue;
-					}
-					if (Kind == "Object")
-					{
-						Object = Name; Level = Indent; Source = null; Usable = true; Section = "";
-						Deps.Clear();
-					}
-					else if ((Kind == "Exe" || Kind == "DLL" || Kind == "Library") && Name.Length > 0)
-					{
-						string Dir;
-						if (FindDir(Name, out Dir))
-							Lines.Append("O\t" + Name + "\t" + Dir + "\n");
-					}
-				}
-				Flush();
+					Output.Add(Line);
 				P.WaitForExit();
 				if (P.ExitCode != 0)
 				{
@@ -200,7 +178,55 @@ namespace msfastbuild
 					return -1;
 				}
 			}
-			File.WriteAllText(BffPath + ".deps.txt", Kept.ToString());
+
+			// A node is listed in full where it comes up first, which for a .pch is inside its first user.
+			for (int I = 0; I < Output.Count; I++)
+			{
+				int Level;
+				string Kind, Name, Dir;
+				SplitLine(Output[I], out Level, out Kind, out Name);
+				if (Name.Length == 0) continue;
+				if (Kind == "Exe" || Kind == "DLL" || Kind == "Library")
+				{
+					if (FindDir(Name, out Dir))
+						Lines.Append("O\t" + Name + "\t" + Dir + "\n");
+					continue;
+				}
+				if (Kind != "Object" || !FindDir(Name, out Dir)) continue;
+
+				string Source = null, Section = "";
+				bool Usable = true;
+				var Deps = new List<int>();
+				for (int J = I + 1; J < Output.Count; J++)
+				{
+					int Indent;
+					string DepKind, Dep;
+					SplitLine(Output[J], out Indent, out DepKind, out Dep);
+					if (Indent <= Level) break;
+					if (Indent == Level + 2) Section = DepKind;
+					if (Indent != Level + 4) continue;
+					if (Section == "Static" && DepKind == "File")
+						Source = Dep;
+					else if (Section == "Dynamic" && DepKind == "File" || Section == "Static" && DepKind == "Object") // The latter is a .pch.
+					{
+						int Id;
+						if (!Ids.TryGetValue(Dep, out Id))
+						{
+							Ids[Dep] = Id = Ids.Count;
+							FileLines.Append("F\t" + Dep + "\n");
+						}
+						Deps.Add(Id);
+					}
+					else if (Section != "PreBuild" && DepKind != "Compiler")
+						Usable = false;
+				}
+				if (Source == null || !Usable) continue;
+				string PchObject;
+				bool IsPch = PchObjects.TryGetValue(Name, out PchObject);
+				Lines.Append("C\t" + (IsPch ? PchObject : Name) + "\t" + Source + "\t" + Dir + "\t" + string.Join(" ", Deps) + "\t" + (IsPch ? Name : "") + "\n");
+				Count++;
+			}
+			File.WriteAllText(BffPath + ".deps.txt" /* for a look when something is rebuilt for no visible reason */, string.Join("\n", Output));
 			File.WriteAllText(Manifest, FileLines.ToString() + Lines);
 			return Count;
 		}
