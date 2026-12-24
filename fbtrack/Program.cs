@@ -17,7 +17,12 @@ using System.Text;
 
 static class Program
 {
-	class Obj { public string Source; public string Also = "", Call; public int[] Deps; }
+	class Obj
+	{
+		public string Source, Also = "", Call, DepsText;
+		// Read only when asked for: MSBuild may start this program once for each of a thousand objects.
+		public IEnumerable<string> Deps { get { return DepsText.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(d => Files[int.Parse(d)]); } }
+	}
 
 	static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
 	static readonly Dictionary<string, Obj> Objects = new Dictionary<string, Obj>(NoCase);
@@ -130,7 +135,7 @@ static class Program
 			string[] P = Line.Split('\t');
 			if (P[0] == "F") Files.Add(P[1]);
 			else if (P[0] == "O") Outputs[P[1]] = P[2];
-			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], Also = P[4], Call = P[5], Deps = P[3].Length == 0 ? new int[0] : P[3].Split(' ').Select(int.Parse).ToArray() };
+			else if (P[0] == "C") Objects[P[1]] = new Obj { Source = P[2], Also = P[4], Call = P[5], DepsText = P[3] };
 		}
 	}
 
@@ -173,7 +178,7 @@ static class Program
 			string Why = !Objects.TryGetValue(Output, out O) ? "not made by FASTBuild"
 				: !NoCase.Equals(O.Source, Source) ? "FASTBuild made it from " + O.Source
 				: O.Call != ThisCall ? OtherCall()
-				: Stale(Output, O.Deps.Select(d => Files[d]).Concat(new[] { Source }));
+				: Stale(Output, O.Deps.Concat(new[] { Source }));
 			if (Why == null)
 				Done.Add(new KeyValuePair<string, string>(Source, Output));
 			else
@@ -201,8 +206,8 @@ static class Program
 		{
 			string Root = "^" + D.Key.ToUpperInvariant() + "\r\n";
 			Reads.Append(Root);
-			foreach (int Dep in Objects[D.Value].Deps)
-				Reads.Append(Files[Dep].ToUpperInvariant()).Append("\r\n");
+			foreach (string Dep in Objects[D.Value].Deps)
+				Reads.Append(Dep.ToUpperInvariant()).Append("\r\n");
 			Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
 			if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
 		}
