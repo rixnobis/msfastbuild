@@ -324,6 +324,27 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'what it writes is in the program' (& .\x64\Release\app.exe) 8
 }
 
+# Steps after the link, which want the program: one of the project's own, and the manifest beside it.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== steps after the link, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-after-$mode"
+    (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<EmbedManifest>false</EmbedManifest><OutDir>').Replace('<Link>', '<CustomBuildStep><Command>"$(TargetPath)" &gt; ran.txt</Command><Outputs>ran.txt</Outputs><Inputs>$(TargetPath)</Inputs></CustomBuildStep><Link>') | Set-Content app.vcxproj -NoNewline
+    $null = Written 'reference' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
+    Check 'the step runs with MSBuild alone' (Get-Content ran.txt) 7
+    Check 'and there is a manifest' (Test-Path x64\Release\app.exe.manifest) $true
+    Remove-Item x64 -Recurse; Remove-Item ran.txt
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
+    Check 'without a word about errors' (Select-String 'error|warning' first.log | ForEach-Object Line) ''
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+    Check 'the step ran' (Get-Content ran.txt) 7
+    Check 'and there is a manifest' (Test-Path x64\Release\app.exe.manifest) $true
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'
+    Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
+}
+
 # A target that runs when the project or something it imports is newer than what it makes, as C++/WinRT, Qt and others have them.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== a target of the project, $mode"

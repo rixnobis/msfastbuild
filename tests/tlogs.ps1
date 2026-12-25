@@ -50,7 +50,7 @@ public static class Tlogs {
     public static string[] Missing(Dictionary<string, HashSet<string>> Want, Dictionary<string, HashSet<string>> Have) {
         var R = new List<string>();
         // For a source that others include, MSBuild also lists what those read.
-        var Included = new HashSet<string>(Want.SelectMany(w => w.Value.Where(f => !w.Key.EndsWith("<" + f, StringComparison.OrdinalIgnoreCase))), NoCase);
+        var Included = new HashSet<string>(Want.Concat(Have).SelectMany(w => w.Value.Where(f => !w.Key.EndsWith("<" + f, StringComparison.OrdinalIgnoreCase))), NoCase);
         foreach (var W in Want) {
             HashSet<string> H;
             if (W.Key.StartsWith("read<cl") && Included.Contains(W.Key.Split('<')[3])) continue;
