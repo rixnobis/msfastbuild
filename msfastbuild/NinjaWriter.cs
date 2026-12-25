@@ -49,7 +49,8 @@ namespace msfastbuild
 				}
 				string More = string.Concat(T.Outputs.Skip(1).Select(o => " " + PathOf(o)));
 				S.Append("build " + PathOf(T.Output) + (More.Length > 0 ? " |" + More : "") + ": " + (T.Kind == StepKind.Resource ? "resource" : T.Compiles ? "compile" : "link") + string.Concat(T.Inputs.Select(i => " " + PathOf(i))));
-				if (T.Kind == StepKind.Compile && T.Precompiled != null) S.Append(" | " + PathOf(T.Precompiled));
+				string Unseen = string.Concat((T.Kind == StepKind.Compile && T.Precompiled != null ? new[] { T.Precompiled } : new string[0]).Concat(T.Reads).Select(r => " " + PathOf(r)));
+				if (Unseen.Length > 0) S.Append(" |" + Unseen);
 				S.Append("\n  tool = " + Value(T.Tool) + "\n  env = \"" + Value(Env) + "\"\n  args = " + (T.Kind != StepKind.Resource && Args.Any(a => a.Any(c => c > 127)) ? "\uFEFF" : "") + Value(string.Join(" ", Args.Select(Quote))) + "\n\n");
 			}
 			string Text = S.ToString();

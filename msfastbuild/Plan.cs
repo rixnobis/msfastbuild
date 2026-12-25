@@ -25,6 +25,7 @@ namespace msfastbuild
 		public string Precompiled; // The .pch: a second output of Precompile, an input of a Compile that uses it.
 		public string Before, Behind; // A command file to run first, with the tool standing behind Tool then. See Record.RunFirst.
 		public string[] Project; // Path, configuration and platform, only with Before.
+		public List<string> Reads = new List<string>(); // What a compiler reads and no list of includes names: rule sets.
 		public string ImportLibrary; // A second output of Dll, sometimes of Program.
 
 		public bool Compiles { get { return Kind <= StepKind.Resource; } }

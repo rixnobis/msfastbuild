@@ -207,10 +207,12 @@ static class Program
 	}
 
 	// What the compiler was told to write apart from the object.
-	static IEnumerable<string> Beside(IEnumerable<string> Args, string Source)
+	static IEnumerable<string> Beside(IEnumerable<string> Args, string Source, string Object)
 	{
 		string[] A = Args.ToArray();
 		var Kinds = new[] { new[] { "Fa", ".asm", ".cod" }, new[] { "FR", ".sbr" }, new[] { "Fr", ".sbr" }, new[] { "doc", ".xdc" }, new[] { "sourceDependencies", Path.GetExtension(Source) + ".json" } };
+		if (A.Any(a => a.Length > 1 && string.CompareOrdinal(a, 1, "analyze", 0, 7) == 0))
+			foreach (string Extension in new[] { ".nativecodeanalysis.xml", ".pchast" }) yield return Path.ChangeExtension(Object, Extension);
 		for (int I = 0; I < A.Length; I++)
 			foreach (var Kind in Kinds)
 			{
@@ -282,7 +284,7 @@ static class Program
 			Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
 			if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
 			Writes.Append(Debug);
-			foreach (string F in Beside(Args.Take(First), D.Key).Where(File.Exists)) Writes.Append(F.ToUpperInvariant()).Append("\r\n");
+			foreach (string F in Beside(Args.Take(First), D.Key, D.Value).Where(File.Exists)) Writes.Append(F.ToUpperInvariant()).Append("\r\n");
 		}
 		WriteTracking(Self, Reads.ToString(), Writes.ToString());
 		return Result;

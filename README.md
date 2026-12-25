@@ -79,7 +79,7 @@ Each push is tested with Visual Studio 2026 and 2022: source files, headers and 
 
 ## What doesn't
 
-- A compiler call that reads files it doesn't name in its list of includes is left to MSBuild, and so is whatever links its object: C++ modules and the files that import them, `/clr`, `/ZW`, `#import` of a type library, `/analyze` with a rule set, clang's profile and sanitizer lists. Otherwise a stale object could pass as up to date.
+- A compiler call that reads files it doesn't name in its list of includes is left to MSBuild, and so is whatever links its object: C++ modules and the files that import them, `/clr`, `/ZW`, `#import` of a type library, clang's profile and sanitizer lists. Otherwise a stale object could pass as up to date.
 - Assembler and MIDL files are built by MSBuild's own tools; their objects still go into FASTBuild's links.
 - Projects that set `ForceImportAfterCppTargets` themselves are built by MSBuild alone, as msfastbuild needs that property.
 - FASTBuild can use names of files and folders with accents and other letters as long as they are in the language Windows is set to. Otherwise MSBuild builds alone. The same goes for `%1` to `%9` in a name.

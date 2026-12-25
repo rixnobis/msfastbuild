@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace msfastbuild
 {
@@ -344,15 +345,18 @@ namespace msfastbuild
 		}
 
 		// cl's options with a path, joined to it or as the next argument. Longer names first.
-		static readonly string[] ClPaths = { "external:I", "ifcOutput", "ifcSearchDir", "sourceDependencies:directives", "sourceDependencies", "doc", "imsvc", "AI", "FI", "FU", "Fd", "Fp", "Fa", "FR", "Fr", "Fm", "Fe", "Fi", "I" };
+		static readonly string[] ClPaths = { "external:I", "ifcOutput", "ifcSearchDir", "sourceDependencies:directives", "sourceDependencies", "doc", "imsvc", "AI", "FI", "FU", "Fd", "Fp", "Fa", "FR", "Fr", "Fm", "Fe", "Fi", "I", "analyze:log" };
 
-		static readonly string[] Left = { "interface", "internalPartition", "exportHeader", "reference", "headerUnit", "ifcSearchDir", "ifcMap", "stdIfcDir", "clr", "ZW", "analyze:ruleset", "fprofile-use", "fprofile-instr-use", "fsanitize-ignorelist", "clang:-fprofile-use", "clang:-fprofile-instr-use", "clang:-fsanitize-ignorelist" };
+		static readonly Regex LogForm = new Regex(@"^.analyze:log:?(format|includesuppressed|compilerwarnings)");
+
+		static readonly string[] Left = { "interface", "internalPartition", "exportHeader", "reference", "headerUnit", "ifcSearchDir", "ifcMap", "stdIfcDir", "clr", "ZW", "fprofile-use", "fprofile-instr-use", "fsanitize-ignorelist", "clang:-fprofile-use", "clang:-fprofile-instr-use", "clang:-fsanitize-ignorelist" };
 
 		static void AddCompile(Call C, bool Z7, Plan P)
 		{
 			var Options = new List<string>();
 			var Files = new List<string>();
 			string Fo = "", Fp = null, Forced = null;
+			var Reads = new List<string>();
 			bool Create = C.Args.Any(a => Is(a, "Yc")), Use = C.Args.Any(a => Is(a, "Yu"));
 			// Visual Studio compiles with /Zi after this, and that can't use a precompiled header made with /Z7.
 			Z7 = Z7 && !Create && !Use;
@@ -367,7 +371,16 @@ namespace msfastbuild
 					throw new NotSupportedException(A + " in " + C.Cwd);
 				if (Z7 && A.Length == 3 && (Is(A, "Zi") || Is(A, "ZI"))) A = "/Z7";
 				if ((A == "/D" || A == "-D" || A == "/U" || A == "-U") && I + 1 < C.Args.Count) { Options.Add(A); Options.Add(C.Args[++I]); continue; }
-				string Name = ClPaths.FirstOrDefault(n => Is(A, n));
+				if (Is(A, "analyze:ruleset"))
+				{
+					Reads = RuleSets(C, After(A, "analyze:ruleset"));
+					Options.Add("/analyze:ruleset" + Reads[0]);
+					continue;
+				}
+				// One of the project's own may change like any source.
+				if (Is(A, "analyze:plugin") && !After(A, "analyze:plugin").StartsWith(Path.GetDirectoryName(C.Real) + "\\", StringComparison.OrdinalIgnoreCase))
+					throw new NotSupportedException(A + " in " + C.Cwd);
+				string Name = LogForm.IsMatch(A) ? null : ClPaths.FirstOrDefault(n => Is(A, n));
 				if (Name == null || Name == "FR" && A.Length == 3) { Options.Add(A); continue; }
 				string Value = After(A, Name);
 				bool Apart = Value.Length == 0 && I + 1 < C.Args.Count && !Name.StartsWith("F");
@@ -416,10 +429,34 @@ namespace msfastbuild
 				string Stem = Path.GetFileNameWithoutExtension(File_);
 				S.Options = Options;
 				S.Inputs.Add(File_);
+				S.Reads = Reads;
 				S.Output = Rooted(C, Fo.Length == 0 || Fo.EndsWith("\\") || Fo.EndsWith("/") ? Fo + Stem + ".obj" : Fo);
 				S.Precompiled = Create || Use ? Fp : null;
 				P.Steps.Add(S);
 			}
+		}
+
+		// A rule set for /analyze and the ones it includes.
+		static List<string> RuleSets(Call C, string First)
+		{
+			string[] Dirs = C.Args.Where(a => Is(a, "analyze:rulesetdirectory")).SelectMany(a => After(a, "analyze:rulesetdirectory").Split(';')).Where(d => d.Length > 0).ToArray();
+			var Found = new List<string>();
+			Action<string, string> Add = null;
+			Add = (Name, From) =>
+			{
+				string File_ = new[] { From }.Concat(Dirs).Select(d => Path.GetFullPath(Path.Combine(C.Cwd, d, Name))).FirstOrDefault(File.Exists);
+				if (File_ == null) throw new NotSupportedException("a rule set that isn't there, " + Name + ", in " + C.Cwd);
+				if (Found.Contains(File_, StringComparer.OrdinalIgnoreCase)) return;
+				Found.Add(File_);
+				try
+				{
+					foreach (var Include in System.Xml.Linq.XDocument.Load(File_).Descendants("Include").Select(i => i.Attribute("Path")).Where(p => p != null))
+						Add(Environment.ExpandEnvironmentVariables(Include.Value), Path.GetDirectoryName(File_));
+				}
+				catch (System.Xml.XmlException) { throw new NotSupportedException("a rule set nobody can read, " + File_); }
+			};
+			Add(First, C.Cwd);
+			return Found;
 		}
 
 		static void AddResource(Call C, Plan P)

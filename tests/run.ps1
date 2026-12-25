@@ -388,7 +388,7 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
     function Prepare($dir) {
         Fresh $solution $dir
         (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Multi', '<ClCompile><AssemblerOutput>All</AssemblerOutput><BrowseInformation>true</BrowseInformation><GenerateXMLDocumentationFiles>true</GenerateXMLDocumentationFiles><GenerateSourceDependencies>true</GenerateSourceDependencies><Multi') | Set-Content app.vcxproj -NoNewline
-        if ($mode -like 'unity*') { (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Ass', '<ClCompile><CompileAs>CompileAsCpp</CompileAs><Ass').Replace('<OutDir>', '<EnableUnitySupport>true</EnableUnitySupport><OutDir>') | Set-Content app.vcxproj -NoNewline }
+        if ($mode -like 'unity*') { (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Ass', '<ClCompile><CompileAs>CompileAsCpp</CompileAs><Ass').Replace('<ConfigurationType>', '<EnableUnitySupport>true</EnableUnitySupport><ConfigurationType>') | Set-Content app.vcxproj -NoNewline }
     }
     function Files { (Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\\.vs\\|\.calls\\|\.ninja\.d\\|FileListAbsolute' -and $_.Extension -notin '.log', '.tlog', '.recipe', '.ipdb', '.iobj', '.lastbuildstate', '.fdb', '.exp' -and $_.Name -notlike "$mode*" } | ForEach-Object { $_.FullName.Substring("$pwd\".Length) } | Sort-Object) -join ' ' }
     Prepare "small-more-reference-$mode"
@@ -412,6 +412,39 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
     Check 'and the same commands' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
 }
 Remove-Item Env:FASTBUILD_CACHE_PATH -ErrorAction SilentlyContinue
+
+# Code analysis with a rule set of the project's own, which includes another one.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== code analysis, $mode"
+    $solution = 'small'; $config = 'Release'
+    function Prepare($dir) {
+        Fresh $solution $dir
+        (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<RunCodeAnalysis>true</RunCodeAnalysis><CodeAnalysisRuleSet>own.ruleset</CodeAnalysisRuleSet><OutDir>').Replace('<ClCompile Include="other.cc" />', '<ClCompile Include="other.cc" /><ClCompile Include="warn.cc" />') | Set-Content app.vcxproj -NoNewline
+        Set-Content warn.cc 'int warn(int* p) { if (!p) return *p; return 0; }'
+        Set-Content own.ruleset '<?xml version="1.0"?><RuleSet Name="o" ToolsVersion="10.0"><Include Path="more.ruleset" Action="Default" /></RuleSet>'
+        Set-Content more.ruleset '<?xml version="1.0"?><RuleSet Name="m" ToolsVersion="10.0"><Rules AnalyzerId="Microsoft.Analyzers.NativeCodeAnalysis" RuleNamespace="Microsoft.Rules.Native"><Rule Id="C6011" Action="Warning" /></Rules></RuleSet>'
+    }
+    function Found($log) { @(Select-String 'C6011' "$log.log" | ForEach-Object { ($_.Line -replace '^\s*(\d+>)?', '').Trim() } | Select-Object -Unique) -join "`n" }
+    Prepare "small-analysis-reference-$mode"
+    $want = Written 'reference' { & $msbuild small.sln /nologo /nr:false /v:m /p:Configuration=Release /p:Platform=x64 }; $made = Files; $found = (Found 'reference') -replace 'small-analysis-reference', 'small-analysis'
+    "      $found"
+    $again = VisualStudio 'devenv'
+    & $devenv small.sln /clean 'Release|x64' | Out-Null; $cleaned = Files
+    Prepare "small-analysis-$mode"
+    $flags = @('-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode)
+    Check 'first build' (Written 'first' { & $Tool @flags }) $want
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' first.log | ForEach-Object Line) $null
+    Check 'the same files' (Files) $made
+    Check 'the same warning' (Found 'first') $found
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') $again
+    (Get-Content more.ruleset -Raw).Replace('Action="Warning"', 'Action="None"') | Set-Content more.ruleset -NoNewline
+    Check 'another rule set' (Written 'rules' { & $Tool @flags }) 'rc=0 app.exe main.obj other.obj warn.obj'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' rules.log | ForEach-Object Line) $null
+    Check 'no warning' (Found 'rules') ''
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
+    & $devenv small.sln /clean 'Release|x64' | Out-Null
+    Check 'and Clean leaves the same' (Files) $cleaned
+}
 
 # A DLL takes from a static library only what it needs. The rest may need something that isn't there.
 foreach ($mode in 'small.bff', 'small.ninja') {

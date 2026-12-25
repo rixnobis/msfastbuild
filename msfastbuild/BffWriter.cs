@@ -136,7 +136,7 @@ namespace msfastbuild
 			if (N.Prefix.Length > 0) Bff.AppendFormat("\t.CompilerOutputPrefix = {0}\n", Text(N.Prefix));
 			if (S.Precompiled != null) Bff.AppendFormat("\t.PCHOutputFile = {0}\n", Text(S.Precompiled));
 			// Another machine and the cache only give back the object.
-			if (S.Kind == StepKind.Compile && S.Options.Any(o => More.Any(m => o.Length > 1 && string.CompareOrdinal(o, 1, m, 0, m.Length) == 0)))
+			if (S.Kind == StepKind.Compile && S.Reads.Count > 0 || S.Kind == StepKind.Compile && S.Options.Any(o => More.Any(m => o.Length > 1 && string.CompareOrdinal(o, 1, m, 0, m.Length) == 0)))
 				Bff.Append("\t.AllowDistribution = false\n\t.AllowCaching = false\n");
 			Bff.AppendFormat("\t.CompilerInputFiles = {{ {0} }}\n}}\n\n", string.Join(",\n\t\t", Steps.Select(s => Text(s.Inputs[0]))));
 		}
@@ -160,7 +160,9 @@ namespace msfastbuild
 
 		string Compiler(Step S)
 		{
-			string Env = string.Join(",\n\t\t", S.Environment.Select(Text)), Key = S.Tool + "\n" + Env, Name;
+			// FASTBuild compiles again when the environment is another one, so what it can't see goes in there.
+			IEnumerable<string> Unseen = S.Reads.Count == 0 ? new string[0] : new[] { "MSFB_READS=" + Program.Name(string.Join("|", S.Reads.Select(r => r + File.GetLastWriteTimeUtc(r).Ticks))) };
+			string Env = string.Join(",\n\t\t", S.Environment.Concat(Unseen).Select(Text)), Key = S.Tool + "\n" + Env, Name;
 			if (Compilers.TryGetValue(Key, out Name))
 				return Name;
 			// Named after what it is. FASTBuild compiles again what is built with a compiler of another name.

@@ -51,7 +51,7 @@ namespace msfastbuild
 				if (!Includes.TryGetValue(S.Output, out Files)) continue; // Resources always go to the real rc.
 				if (Files.Any(IsImport)) { File.AppendAllText(Imports, S.Output + "\n"); continue; }
 				var Deps = new List<int>();
-				foreach (string F in Files.Concat(S.AllInputs.Skip(1)))
+				foreach (string F in Files.Concat(S.AllInputs.Skip(1)).Concat(S.Reads))
 				{
 					int Id;
 					if (!Ids.TryGetValue(F, out Id))
@@ -113,6 +113,7 @@ namespace msfastbuild
 			foreach (Step S in Built.Steps.Where(s => s.Kind == StepKind.Precompile))
 				PchObjects[S.Precompiled] = S.Output;
 			var Calls = Built.Steps.ToDictionary(s => s.Output, s => s.Call, StringComparer.OrdinalIgnoreCase);
+			var Reads = Built.Steps.Where(s => s.Reads.Count > 0).ToDictionary(s => s.Precompiled != null && s.Kind == StepKind.Precompile ? s.Precompiled : s.Output, s => s.Reads, StringComparer.OrdinalIgnoreCase);
 			var Info = new ProcessStartInfo(FBuild, "-config \"" + BffPath + "\" -showdeps all");
 			Info.UseShellExecute = false;
 			Info.RedirectStandardOutput = true;
@@ -180,6 +181,18 @@ namespace msfastbuild
 						Usable = false;
 				}
 				if (Source == null || !Usable) continue;
+				List<string> More;
+				if (Reads.TryGetValue(Name, out More))
+					foreach (string Dep in More)
+					{
+						int Id;
+						if (!Ids.TryGetValue(Dep, out Id))
+						{
+							Ids[Dep] = Id = Ids.Count;
+							FileLines.Append("F\t" + Dep + "\n");
+						}
+						Deps.Add(Id);
+					}
 				string PchObject;
 				bool IsPch = PchObjects.TryGetValue(Name, out PchObject);
 				if (Imported) { File.AppendAllText(Imports, (IsPch ? PchObject : Name) + "\n"); continue; }
