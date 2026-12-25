@@ -19,6 +19,7 @@ function Written($name, $block) {
     "== ${name}: rc=$rc, $secs s, written: $(if ($counts) { $counts } else { 'nothing' })"
 }
 function Everything { Get-ChildItem . -Recurse -File -Force -Exclude *.tlog, *.lastbuildstate, *.recipe, *.ipdb, *.iobj, *.ilk | Where-Object FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' | ForEach-Object { $_.FullName.Substring("$pwd".Length) } | Sort-Object }
+function Programs { $h = @{}; Get-ChildItem . -Recurse -File -Include *.exe, *.dll | Where-Object FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' | ForEach-Object { $h[$_.FullName.Substring("$pwd".Length)] = $_.Length }; $h }
 function Fail($what) { "FAIL  $what"; $script:failed++ }
 function Show($log, $pattern, $most = 25) {
     $found = @(Select-String $pattern "$Logs\$log.log" | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique)
@@ -36,6 +37,7 @@ if ($Compare) {
     Written 'reference-again' { & $msbuild $Solution /m /nologo /nr:false "/p:Configuration=$Config" "/p:Platform=$Platform" }
     robocopy . "$Logs\reference" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
     Everything > "$Logs\files-reference.txt"
+    $sizes = Programs
     # robocopy would go through links to directories and delete what they point to.
     Get-ChildItem . -Recurse -Force -Directory -Attributes ReparsePoint | ForEach-Object { $_.Delete() }
     robocopy $aside . /MIR /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -62,6 +64,10 @@ if ($Compare) {
     Everything > "$Logs\files-ours.txt"
     # Tracking files have other names for each process, and some files are only there while something is unfinished.
     $lost = @(Compare-Object (Get-Content "$Logs\files-reference.txt") (Get-Content "$Logs\files-ours.txt") | Where-Object SideIndicator -eq '<=' | ForEach-Object InputObject)
+    $now = Programs
+    $other = @($sizes.Keys | Where-Object { $now[$_] -and [Math]::Abs($now[$_] - $sizes[$_]) -gt [Math]::Max(1024, $sizes[$_] / 100) } | Sort-Object)
+    "      $($sizes.Count) programs and DLLs, $($other.Count) of another size"
+    if ($other) { Fail 'not the size MSBuild makes them'; $other | Select-Object -First 25 | ForEach-Object { "      $($sizes[$_]) -> $($now[$_])  $_" } }
     if ($lost) { Fail "$($lost.Count) files that MSBuild makes are missing"; $lost | Select-Object -First 25 | ForEach-Object { "      $_" } }
 }
 if ($Compare) { robocopy . "$Logs\ours" *.tlog /S /MT:16 /XD .git /NFL /NDL /NJH /NJS /NP | Out-Null; & "$PSScriptRoot\tlogs.ps1" -Want "$Logs\reference" -Have "$Logs\ours"; if ($LASTEXITCODE) { $script:failed++ } }
