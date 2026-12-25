@@ -65,6 +65,7 @@ namespace msfastbuild
 		// Whether the compiler says it in English. Otherwise nothing would be built again after a change in a header.
 		public static bool IsUnderstood(Step Compile, string Dir)
 		{
+			Directory.CreateDirectory(Dir);
 			string Source = Path.Combine(Dir, "language.cpp"), Header = Path.Combine(Dir, "language.h");
 			File.WriteAllText(Header, "");
 			File.WriteAllText(Source, "#include \"language.h\"\n");

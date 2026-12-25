@@ -327,7 +327,7 @@ namespace msfastbuild
 				return null;
 			string Ninja = Path.Combine(VisualStudio, "Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "Ninja", "ninja.exe");
 			Step Compile = P.Steps.FirstOrDefault(s => s.Kind <= StepKind.Compile);
-			if (Compile != null && !NinjaWriter.IsUnderstood(Compile, Path.GetDirectoryName(Output)))
+			if (Compile != null && !NinjaWriter.IsUnderstood(Compile, Output + ".d"))
 				throw new NotSupportedException("ninja needs a compiler that can speak English, with the English language pack of Visual Studio");
 			NinjaWriter.Write(P, Output, Ninja);
 			if (O.GenerateOnly)

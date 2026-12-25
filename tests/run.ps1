@@ -388,9 +388,9 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
     function Prepare($dir) {
         Fresh $solution $dir
         (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Multi', '<ClCompile><AssemblerOutput>All</AssemblerOutput><BrowseInformation>true</BrowseInformation><GenerateXMLDocumentationFiles>true</GenerateXMLDocumentationFiles><GenerateSourceDependencies>true</GenerateSourceDependencies><Multi') | Set-Content app.vcxproj -NoNewline
-        if ($mode -like 'unity*') { (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Ass', '<ClCompile><IncludeInUnityFile>true</IncludeInUnityFile><Ass').Replace('<OutDir>', '<EnableUnitySupport>true</EnableUnitySupport><OutDir>') | Set-Content app.vcxproj -NoNewline }
+        if ($mode -like 'unity*') { (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Ass', '<ClCompile><CompileAs>CompileAsCpp</CompileAs><Ass').Replace('<OutDir>', '<EnableUnitySupport>true</EnableUnitySupport><OutDir>') | Set-Content app.vcxproj -NoNewline }
     }
-    function Files { (Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\\.vs\\|\.calls\\' -and $_.Extension -notin '.log', '.tlog', '.recipe', '.ipdb', '.iobj', '.lastbuildstate', '.fdb', '.exp' -and $_.Name -notlike "$mode*" } | ForEach-Object { $_.FullName.Substring("$pwd\".Length) } | Sort-Object) -join ' ' }
+    function Files { (Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\\.vs\\|\.calls\\|\.ninja\.d\\|FileListAbsolute' -and $_.Extension -notin '.log', '.tlog', '.recipe', '.ipdb', '.iobj', '.lastbuildstate', '.fdb', '.exp' -and $_.Name -notlike "$mode*" } | ForEach-Object { $_.FullName.Substring("$pwd\".Length) } | Sort-Object) -join ' ' }
     Prepare "small-more-reference-$mode"
     $want = Written 'reference' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }; $made = Files
     "      $made"
@@ -400,6 +400,7 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
     if ($mode -eq 'cache.bff') { $env:FASTBUILD_CACHE_PATH = "$Work\cache-more"; $flags += '-z', '-a-cache' }
     Check 'first build' (Written 'first' { & $Tool @flags }) $want
     Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+    if ($mode -like 'unity*') { Check 'one object for two sources' ($made -like '*unity_*.obj*') $true }
     Check 'the same files' (Files) $made
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
     & $devenv small.sln /clean 'Release|x64' | Out-Null
