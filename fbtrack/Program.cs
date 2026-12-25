@@ -243,6 +243,14 @@ static class Program
 			File.Delete(Rsp);
 		}
 
+		// cl's own tracking also lists the .pdb of /Fd and the .idb beside it, and Visual Studio's Clean deletes what is listed.
+		string Fd = Args.Take(First).LastOrDefault(a => IsOption(a, "Fd"));
+		Fd = Fd == null ? "" : Fd.Substring(3).TrimStart(':').Trim('"');
+		string Debug = "";
+		if (Fd.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase))
+			foreach (string F in new[] { Path.GetFullPath(Fd), Path.ChangeExtension(Path.GetFullPath(Fd), ".idb") })
+				if (File.Exists(F)) Debug += F.ToUpperInvariant() + "\r\n";
+
 		// One entry per source.
 		StopTracking();
 		StringBuilder Reads = new StringBuilder(), Writes = new StringBuilder();
@@ -254,6 +262,7 @@ static class Program
 				Reads.Append(Dep.ToUpperInvariant()).Append("\r\n");
 			Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
 			if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
+			Writes.Append(Debug);
 		}
 		WriteTracking(Self, Reads.ToString(), Writes.ToString());
 		return Result;
