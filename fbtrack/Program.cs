@@ -212,7 +212,7 @@ static class Program
 		string[] A = Args.ToArray();
 		var Kinds = new[] { new[] { "Fa", ".asm", ".cod" }, new[] { "FR", ".sbr" }, new[] { "Fr", ".sbr" }, new[] { "doc", ".xdc" }, new[] { "sourceDependencies", Path.GetExtension(Source) + ".json" } };
 		if (A.Any(a => a.Length > 1 && string.CompareOrdinal(a, 1, "analyze", 0, 7) == 0))
-			foreach (string Extension in new[] { ".nativecodeanalysis.xml", ".pchast" }) yield return Path.ChangeExtension(Object, Extension);
+			yield return Path.ChangeExtension(Object, ".nativecodeanalysis.xml");
 		for (int I = 0; I < A.Length; I++)
 			foreach (var Kind in Kinds)
 			{
@@ -280,9 +280,17 @@ static class Program
 			string Root = "^" + D.Key.ToUpperInvariant() + "\r\n";
 			Reads.Append(Root);
 			foreach (string Dep in Objects[D.Value].Deps)
+			{
 				Reads.Append(Dep.ToUpperInvariant()).Append("\r\n");
+				if (Dep.EndsWith(".pch", StringComparison.OrdinalIgnoreCase) && File.Exists(Dep + "ast")) Reads.Append(Dep.ToUpperInvariant()).Append("AST\r\n");
+			}
 			Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
-			if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
+			if (Objects[D.Value].Also.Length > 0)
+			{
+				string Pch = Objects[D.Value].Also;
+				Writes.Append(Pch.ToUpperInvariant()).Append("\r\n");
+				if (File.Exists(Pch + "ast")) Writes.Append(Pch.ToUpperInvariant()).Append("AST\r\n"); // With /analyze.
+			}
 			Writes.Append(Debug);
 			foreach (string F in Beside(Args.Take(First), D.Key, D.Value).Where(File.Exists)) Writes.Append(F.ToUpperInvariant()).Append("\r\n");
 		}
