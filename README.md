@@ -8,7 +8,7 @@ It started as [liamkf/msfastbuild](https://github.com/liamkf/msfastbuild) by Lia
 
 You need:
 
-- Windows with Visual Studio 2017 or later and its C++ tools. Only Visual Studio 2026 is tested.
+- Windows with Visual Studio 2017 or later and its C++ tools. Visual Studio 2026 and 2022 are tested.
 - `FBuild.exe` from [FASTBuild](https://fastbuild.org/docs/download.html), on the PATH or given with `-b`. Version 1.15 is tested.
 - The .NET SDK, to build msfastbuild: `dotnet build -c Release msfastbuild`. The result is in `msfastbuild\bin\Release\net48`; keep the files there together.
 
@@ -75,11 +75,13 @@ A value can follow its option directly. For one that starts with a dash, do it t
 - Custom build steps, build events, precompiled headers, assembler files, resource files and manifests, DLLs with import libraries, and solutions made by CMake.
 - Distributed builds. The Windows worker of FASTBuild also runs under Wine on Linux.
 
-Each push is tested with Visual Studio 2026: source files, headers and custom step inputs of the solutions in [tests](tests) are edited one by one, and Visual Studio must rebuild the same files after msfastbuild as after its own build. Folders, projects and sources with unusual names are tested too. Distributed builds are tested by hand.
+Each push is tested with Visual Studio 2026 and 2022: source files, headers and custom step inputs of the solutions in [tests](tests) are edited one by one, and Visual Studio must rebuild the same files after msfastbuild as after its own build. Folders, projects and sources with unusual names are tested too. Solutions of other projects (Notepad++, PPSSPP, Dolphin, OpenCV, llama.cpp, SDL, Windows Terminal and more, see [others.yml](.github/workflows/others.yml)) are built by hand and compared with MSBuild's own build: the same files, programs and DLLs of the same size, the same entries in the tracking files. Distributed builds are tested by hand.
 
 ## What doesn't
 
-- C++ modules and the files that import them, `/clr` and `/ZW` are left to MSBuild, as are assembler and MIDL files. Programs that contain such objects are linked by MSBuild too.
+- A compiler call that reads files it doesn't name in its list of includes is left to MSBuild, and so is whatever links its object: C++ modules and the files that import them, `/clr`, `/ZW`, `#import` of a type library, `/analyze` with a rule set, clang's profile and sanitizer lists. Otherwise a stale object could pass as up to date.
+- Assembler and MIDL files are built by MSBuild's own tools; their objects still go into FASTBuild's links.
+- Projects that set `ForceImportAfterCppTargets` themselves are built by MSBuild alone, as msfastbuild needs that property.
 - FASTBuild can use names of files and folders with accents and other letters as long as they are in the language Windows is set to. Otherwise MSBuild builds alone. The same goes for `%1` to `%9` in a name.
 - For FASTBuild, object files need names made from the source file's name, with an optional prefix. Others are left to MSBuild.
 

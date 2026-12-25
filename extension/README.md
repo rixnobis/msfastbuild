@@ -37,7 +37,7 @@ In Tools > Options > FASTBuild:
 
 ## Requirements
 
-Visual Studio 2022 or later with the C++ tools, on x64. It is tested with Visual Studio 2026.
+Visual Studio 2022 or later with the C++ tools, on x64. It is tested with Visual Studio 2026 and 2022.
 
 ## Problems
 
