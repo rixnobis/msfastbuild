@@ -345,6 +345,20 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
 }
 
+# A DLL takes from a static library only what it needs. The rest may need something that isn't there.
+foreach ($mode in 'small.bff', 'small.ninja') {
+    "== a DLL with a static library, $mode"
+    $solution = 'small'; $config = 'Release'
+    Fresh $solution "small-dll-$mode"
+    (Get-Content app.vcxproj -Raw).Replace('>Application<', '>DynamicLibrary<') | Set-Content app.vcxproj -NoNewline
+    (Get-Content biglibraryname1234.vcxproj -Raw).Replace('<ClCompile Include="b.cc" />', '<ClCompile Include="b.cc" /><ClCompile Include="unused.cc" />') | Set-Content biglibraryname1234.vcxproj -NoNewline
+    Set-Content unused.cc "int nowhere();`nint unused() { return nowhere(); }"
+    $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
+    Check 'first build' (Written 'first' { & $Tool @flags }) 'rc=0 a.obj app.dll app.res b.obj biglibraryname1234.lib main.obj other.obj unused.obj'
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+}
+
 # A target that runs when the project or something it imports is newer than what it makes, as C++/WinRT, Qt and others have them.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== a target of the project, $mode"

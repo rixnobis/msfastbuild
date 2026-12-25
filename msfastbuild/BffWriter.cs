@@ -147,8 +147,8 @@ namespace msfastbuild
 				Bff.AppendFormat("Library({0})\n{{\n\t.Compiler = {1}\n\t.CompilerOptions = '\"%1\" /Fo\"%2\" /c'\n\t.CompilerOutputPath = {2}\n", Text(Node), Text(Compilers.Values.First()), Text(Path.GetDirectoryName(S.Output) + "\\"));
 				Bff.AppendFormat("\t.Librarian = {0}\n\t.LibrarianOptions = {1}\n\t.LibrarianOutput = {2}\n\t.LibrarianAdditionalInputs = {{ {3} }}\n", Text(S.Tool), Text(Options_), Text(S.Output), Inputs);
 			}
-			else
-				Bff.AppendFormat("{0}({1})\n{{\n\t.Linker = {2}\n\t.LinkerOptions = {3}\n\t.LinkerOutput = {4}\n\t.Libraries = {{ {5} }}\n", S.Kind == StepKind.Dll ? "DLL" : "Executable", Text(Node), Text(S.Tool), Text(Options_), Text(S.Output), Inputs);
+			else // Without LinkerLinkObjects a DLL gets every object of the static libraries and not only what it needs.
+				Bff.AppendFormat("{0}({1})\n{{\n\t.Linker = {2}\n\t.LinkerOptions = {3}\n\t.LinkerOutput = {4}\n\t.LinkerLinkObjects = false\n\t.Libraries = {{ {5} }}\n", S.Kind == StepKind.Dll ? "DLL" : "Executable", Text(Node), Text(S.Tool), Text(Options_), Text(S.Output), Inputs);
 			Bff.AppendFormat("\t.Environment = {{ {0} }}\n}}\n\n", string.Join(", ", S.Environment.Select(Text)));
 		}
 
