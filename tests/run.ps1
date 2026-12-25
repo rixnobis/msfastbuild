@@ -406,7 +406,7 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
     Check 'and Clean leaves the same' (Files) $cleaned
     Check 'then everything is built again' (Written 'again' { & $Tool @flags }) $want
     Check 'the same files again' (Files) $made
-    Touch-Projects
+    Get-ChildItem *.vcxproj | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow }
     $null = Written 'touched' { & $Tool @flags }
     Check 'and the same commands' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
 }

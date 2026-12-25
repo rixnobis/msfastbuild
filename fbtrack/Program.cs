@@ -206,6 +206,25 @@ static class Program
 		Console.WriteLine("  building " + Output + ": " + Why);
 	}
 
+	// What the compiler was told to write apart from the object.
+	static IEnumerable<string> Beside(IEnumerable<string> Args, string Source)
+	{
+		string[] A = Args.ToArray();
+		var Kinds = new[] { new[] { "Fa", ".asm", ".cod" }, new[] { "FR", ".sbr" }, new[] { "Fr", ".sbr" }, new[] { "doc", ".xdc" }, new[] { "sourceDependencies", Path.GetExtension(Source) + ".json" } };
+		for (int I = 0; I < A.Length; I++)
+			foreach (var Kind in Kinds)
+			{
+				if (A[I].Length < 2 || (A[I][0] != '/' && A[I][0] != '-') || string.CompareOrdinal(A[I], 1, Kind[0], 0, Kind[0].Length) != 0) continue;
+				string Name = A[I].Substring(1 + Kind[0].Length).TrimStart(':').Trim('"');
+				if (Name.Length == 0 && Kind[0][0] != 'F' && I + 1 < A.Length) Name = A[I + 1].Trim('"');
+				if (Name.IndexOfAny(Path.GetInvalidPathChars()) >= 0) continue;
+				if (Name.Length > 0 && !Name.EndsWith("\\") && !Name.EndsWith("/") && !Directory.Exists(Name)) yield return Path.GetFullPath(Name);
+				else
+					foreach (string Extension in Kind.Skip(1))
+						yield return Path.GetFullPath(Path.Combine(Name, Path.GetFileNameWithoutExtension(Source) + Extension));
+			}
+	}
+
 	static int Compile(string Self, string Real, string Raw, List<string> Args)
 	{
 		int First = FirstSource(Args);
@@ -263,6 +282,7 @@ static class Program
 			Writes.Append(Root).Append(D.Value.ToUpperInvariant()).Append("\r\n");
 			if (Objects[D.Value].Also.Length > 0) Writes.Append(Objects[D.Value].Also.ToUpperInvariant()).Append("\r\n");
 			Writes.Append(Debug);
+			foreach (string F in Beside(Args.Take(First), D.Key).Where(File.Exists)) Writes.Append(F.ToUpperInvariant()).Append("\r\n");
 		}
 		WriteTracking(Self, Reads.ToString(), Writes.ToString());
 		return Result;
