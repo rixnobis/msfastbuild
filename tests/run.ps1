@@ -423,7 +423,7 @@ foreach ($mode in 'small.bff', 'small.ninja', 'pch.bff', 'nocore.bff') {
         Fresh $solution $dir
         (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<RunCodeAnalysis>true</RunCodeAnalysis><CodeAnalysisRuleSet>own.ruleset</CodeAnalysisRuleSet><OutDir>').Replace('<ClCompile Include="other.cc" />', '<ClCompile Include="other.cc" /><ClCompile Include="warn.cc" />') | Set-Content app.vcxproj -NoNewline
         Set-Content warn.cc 'int warn(int* p) { if (!p) return *p; int x = 3; return x; }'
-        if ($mode -like 'nocore*') { (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<EnableCppCoreCheck>false</EnableCppCoreCheck><OutDir>') | Set-Content app.vcxproj -NoNewline }
+        if ($mode -like 'nocore*') { (Get-Content app.vcxproj -Raw).Replace('<ConfigurationType>', '<EnableCppCoreCheck>false</EnableCppCoreCheck><ConfigurationType>') | Set-Content app.vcxproj -NoNewline }
         if ($mode -like 'pch*') {
             Set-Content pch.h '#include <cstdio>'; Set-Content pch.cc '#include "pch.h"'
             Set-Content warn.cc ("#include `"pch.h`"`n" + (Get-Content warn.cc -Raw)) -NoNewline
