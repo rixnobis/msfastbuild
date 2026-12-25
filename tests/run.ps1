@@ -277,9 +277,12 @@ echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
     Remove-Item Env:MSFB_TEST
     (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<PreLinkEventUseInBuild>false</PreLinkEventUseInBuild><OutDir>') | Set-Content app.vcxproj -NoNewline
+    # One of Visual Studio's own objects, which the linker looks for as it does for libraries.
+    (Get-Content app.vcxproj -Raw).Replace('<GenerateDebugInformation>', '<AdditionalDependencies>legacy_stdio_float_rounding.obj;%(AdditionalDependencies)</AdditionalDependencies><GenerateDebugInformation>') | Set-Content app.vcxproj -NoNewline
     Add-Content main.cc '// edited'
     Check 'with the event turned off' ((Written 'off' { & $Tool @flags }) -replace ' .*') 'rc=0'
     Check 'it does not run' @(Get-Content links.txt).Count 1
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)|^Left to' off.log).Count 0
     Check 'no environment is left lying around' (Test-Path "$mode.env") $false
 
     Fresh 'small' "cmake-prelink-$mode"

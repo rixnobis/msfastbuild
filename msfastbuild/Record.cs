@@ -493,13 +493,15 @@ namespace msfastbuild
 				{
 					var Places = Dirs.Select(d => Path.GetFullPath(Path.Combine(d, Name.Replace('/', '\\')))).ToList();
 					// The "library directories" of the project come last, together with those of Visual Studio.
-					string Found = Places.FirstOrDefault(p => Made.Contains(p) || File.Exists(p)) ;
+					string Found = Places.FirstOrDefault(p => Made.Contains(p) || File.Exists(p));
+					bool Elsewhere = false;
 					if (Found == null)
 					{
 						Found = More.Select(d => Path.Combine(d, Name)).FirstOrDefault(p => Made.Contains(p) || File.Exists(p));
-						if (Found != null && !Made.Contains(Found)) Found = null; // The linker finds it by itself.
+						Elsewhere = Found != null && !Made.Contains(Found);
+						if (Elsewhere) Found = null; // The linker finds it by itself.
 					}
-					if (Found == null && Name.IndexOfAny(new[] { '\\', '/' }) < 0 && Name.EndsWith(".lib", StringComparison.OrdinalIgnoreCase))
+					if (Found == null && Name.IndexOfAny(new[] { '\\', '/' }) < 0 && (Elsewhere || Name.EndsWith(".lib", StringComparison.OrdinalIgnoreCase)))
 						S.SystemLibraries.Add(Name);
 					else
 						S.Inputs.Add(Found ?? Places[0]);
