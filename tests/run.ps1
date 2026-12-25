@@ -416,20 +416,26 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
 Remove-Item Env:FASTBUILD_CACHE_PATH -ErrorAction SilentlyContinue
 
 # Code analysis with a rule set of the project's own, which includes another one.
-foreach ($mode in 'small.bff', 'small.ninja') {
+foreach ($mode in 'small.bff', 'small.ninja', 'pch.bff') {
     "== code analysis, $mode"
     $solution = 'small'; $config = 'Release'
     function Prepare($dir) {
         Fresh $solution $dir
         (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<RunCodeAnalysis>true</RunCodeAnalysis><CodeAnalysisRuleSet>own.ruleset</CodeAnalysisRuleSet><OutDir>').Replace('<ClCompile Include="other.cc" />', '<ClCompile Include="other.cc" /><ClCompile Include="warn.cc" />') | Set-Content app.vcxproj -NoNewline
-        Set-Content warn.cc 'int warn(int* p) { if (!p) return *p; return 0; }'
+        Set-Content warn.cc 'int warn(int* p) { if (!p) return *p; int x = 3; return x; }'
+        if ($mode -like 'pch*') {
+            Set-Content pch.h '#include <cstdio>'; Set-Content pch.cc '#include "pch.h"'
+            Set-Content warn.cc ("#include `"pch.h`"`n" + (Get-Content warn.cc -Raw)) -NoNewline
+            (Get-Content app.vcxproj -Raw).Replace('<ClCompile Include="warn.cc" />', '<ClCompile Include="pch.cc"><PrecompiledHeader>Create</PrecompiledHeader><PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile></ClCompile><ClCompile Include="warn.cc"><PrecompiledHeader>Use</PrecompiledHeader><PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile></ClCompile>') | Set-Content app.vcxproj -NoNewline
+        }
         Set-Content own.ruleset '<?xml version="1.0"?><RuleSet Name="o" ToolsVersion="10.0"><Include Path="more.ruleset" Action="Default" /></RuleSet>'
-        Set-Content more.ruleset '<?xml version="1.0"?><RuleSet Name="m" ToolsVersion="10.0"><Rules AnalyzerId="Microsoft.Analyzers.NativeCodeAnalysis" RuleNamespace="Microsoft.Rules.Native"><Rule Id="C6011" Action="Warning" /></Rules></RuleSet>'
+        Set-Content more.ruleset '<?xml version="1.0"?><RuleSet Name="m" ToolsVersion="10.0"><Rules AnalyzerId="Microsoft.Analyzers.NativeCodeAnalysis" RuleNamespace="Microsoft.Rules.Native"><Rule Id="C6011" Action="Warning" /><Rule Id="C26496" Action="Warning" /><Rule Id="C26440" Action="Warning" /></Rules></RuleSet>'
     }
-    function Found($log) { @(Select-String 'C6011' "$log.log" | ForEach-Object { ($_.Line -replace '^\s*(\d+>)?', '').Trim() } | Select-Object -Unique) -join "`n" }
+    function Found($log) { @(Select-String 'warning C\d+' "$log.log" | ForEach-Object { ($_.Line -replace '^\s*(\d+>)?', '').Trim() } | Select-Object -Unique | Sort-Object) -join "`n" }
     Prepare "small-analysis-reference-$mode"
     $want = Written 'reference' { & $msbuild small.sln /nologo /nr:false /v:m /p:Configuration=Release /p:Platform=x64 }; $made = Files; $found = (Found 'reference') -replace 'small-analysis-reference', 'small-analysis'
     "      $found"
+    Check 'the analysis runs, with the C++ Core Check' (($found -match 'C6011') -and ($found -match 'C264')) $true
     $again = VisualStudio 'devenv'
     & $devenv small.sln /clean 'Release|x64' | Out-Null; $cleaned = Files
     Prepare "small-analysis-$mode"
@@ -440,7 +446,7 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     Check 'the same warning' (Found 'first') $found
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') $again
     (Get-Content more.ruleset -Raw).Replace('Action="Warning"', 'Action="None"') | Set-Content more.ruleset -NoNewline
-    Check 'another rule set' (Written 'rules' { & $Tool @flags }) 'rc=0 app.exe main.obj other.obj warn.obj'
+    Check 'another rule set' (Written 'rules' { & $Tool @flags }) $(if ($mode -like 'pch*') { 'rc=0 app.exe app.pch main.obj other.obj pch.obj warn.obj' } else { 'rc=0 app.exe main.obj other.obj warn.obj' })
     Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' rules.log | ForEach-Object Line) $null
     Check 'no warning' (Found 'rules') ''
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv2') 'rc=0'
