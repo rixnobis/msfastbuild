@@ -55,6 +55,12 @@ foreach ($case in $cases) {
 
     function Touch-Projects { Get-ChildItem *.vcxproj | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow } }
     Touch-Projects; $want.touched = VisualStudio 'touched'
+    function Cleaned {
+        & $devenv "$solution.sln" /clean "$config|x64" | Out-Null
+        (Get-ChildItem . -Recurse -File -Include *.obj, *.res, *.lib, *.exp, *.exe, *.dll, *.pch, *.pdb, *.idb, *.ilk, *.manifest, *.ifc, *.winmd, *.tlb | ForEach-Object { $_.FullName.Substring("$pwd\".Length) } | Where-Object { $_ -notlike '*.calls\*' } | Sort-Object) -join ' '
+    }
+    $want.cleaned = Cleaned
+    "      Clean leaves: $($want.cleaned)"
 
     foreach ($mode in 'plain', '-z', 'ninja') {
         "== $solution $kind $mode"
@@ -83,6 +89,9 @@ foreach ($case in $cases) {
         Check 'asking again builds nothing new' (Written 'touched' { & $Tool @flags }) $want.touched
         Check 'it did ask' @(Select-String '^Asking MSBuild' touched.log).Count 1
         Check 'and got the same answer' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
+        Check 'Clean leaves what it always leaves' (Cleaned) $want.cleaned
+        Check 'then everything is built again' ((Written 'cleaned' { & $Tool @flags }) -replace ' .*') 'rc=0'
+        Check 'and runs' (($case.run | ForEach-Object { if (Test-Path $_) { & $_ } else { "no $_" } }) -join ' ') $case.prints
     }
 }
 

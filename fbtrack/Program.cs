@@ -345,7 +345,8 @@ static class Program
 			return Run(Real, Raw);
 		StopTracking();
 		var Written = new List<string> { Output };
-		foreach (string Option in new[] { "PDB:", "IMPLIB:" })
+		// Visual Studio's Clean deletes what is listed here.
+		foreach (string Option in new[] { "PDB:", "IMPLIB:", "MANIFESTFILE:", "MAP:", "PDBSTRIPPED:", "ILK:" })
 			Written.AddRange(Args.Where(a => IsOption(a, Option)).Select(a => Path.GetFullPath(a.Substring(1 + Option.Length).Trim('"'))).Where(File.Exists));
 		Func<IEnumerable<string>, string> Entry = l => Root + "\r\n" + string.Concat(l.Select(f => f.ToUpperInvariant() + "\r\n"));
 		WriteTracking(Self, Entry(Inputs), Entry(Written));
