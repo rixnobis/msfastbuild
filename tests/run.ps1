@@ -416,13 +416,14 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
 Remove-Item Env:FASTBUILD_CACHE_PATH -ErrorAction SilentlyContinue
 
 # Code analysis with a rule set of the project's own, which includes another one.
-foreach ($mode in 'small.bff', 'small.ninja', 'pch.bff') {
+foreach ($mode in 'small.bff', 'small.ninja', 'pch.bff', 'nocore.bff') {
     "== code analysis, $mode"
     $solution = 'small'; $config = 'Release'
     function Prepare($dir) {
         Fresh $solution $dir
         (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<RunCodeAnalysis>true</RunCodeAnalysis><CodeAnalysisRuleSet>own.ruleset</CodeAnalysisRuleSet><OutDir>').Replace('<ClCompile Include="other.cc" />', '<ClCompile Include="other.cc" /><ClCompile Include="warn.cc" />') | Set-Content app.vcxproj -NoNewline
         Set-Content warn.cc 'int warn(int* p) { if (!p) return *p; int x = 3; return x; }'
+        if ($mode -like 'nocore*') { (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<EnableCppCoreCheck>false</EnableCppCoreCheck><OutDir>') | Set-Content app.vcxproj -NoNewline }
         if ($mode -like 'pch*') {
             Set-Content pch.h '#include <cstdio>'; Set-Content pch.cc '#include "pch.h"'
             Set-Content warn.cc ("#include `"pch.h`"`n" + (Get-Content warn.cc -Raw)) -NoNewline
@@ -435,7 +436,7 @@ foreach ($mode in 'small.bff', 'small.ninja', 'pch.bff') {
     Prepare "small-analysis-reference-$mode"
     $want = Written 'reference' { & $msbuild small.sln /nologo /nr:false /v:m /p:Configuration=Release /p:Platform=x64 }; $made = Files; $found = (Found 'reference') -replace 'small-analysis-reference', 'small-analysis'
     "      $found"
-    Check 'the analysis runs, with the C++ Core Check' (($found -match 'C6011') -and ($found -match 'C264')) $true
+    Check 'the analysis runs, with or without the C++ Core Check' (($found -match 'C6011') -and (($found -match 'C264') -ne ($mode -like 'nocore*'))) $true
     $again = VisualStudio 'devenv'
     & $devenv small.sln /clean 'Release|x64' | Out-Null; $cleaned = Files
     Prepare "small-analysis-$mode"
