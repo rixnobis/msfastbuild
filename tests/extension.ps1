@@ -38,6 +38,15 @@ try {
     if ($about) { T { [Ide]::Open($dte, 1 + [Array]::IndexOf($errors, $about[0])) }; Check 'a double click goes there' (T { "$($dte.ActiveDocument.Name) $($dte.ActiveDocument.Selection.ActivePoint.Line)" }) "other.cc $line" }
     [IO.File]::WriteAllText("$pwd\other.cc", $code)
 
+    "== typed, and not saved"
+    T { $null = $dte.ItemOperations.OpenFile("$pwd\other.cc") }
+    T { $s = $dte.ActiveDocument.Selection; $s.EndOfDocument($false); $s.Insert('// typed') }
+    Check 'it is not on the disk yet' ([IO.File]::ReadAllText("$pwd\other.cc") -match 'typed') $false
+    Clear-Panes; Run 'FASTBuild.BuildSolution'; Finish
+    Check 'it builds' $result 'FASTBuild is done'
+    Check 'what was typed' ([IO.File]::ReadAllText("$pwd\other.cc") -match 'typed') $true
+    Check 'then Visual Studio finds nothing to do' ((Summary) -match '^Build: 0 succeeded, 0 failed, 2 up-to-date') $true
+
     "== one project"
     Clear-Panes
     T { [Ide]::Select($dte, 'small\app') }
@@ -76,7 +85,11 @@ finally { Stop-VisualStudio }
 Set-Location "$Work\slow"
 1..24 | ForEach-Object { Set-Content "f$_.cc" "#include <regex>`n#include <windows.h>`nint f$_(const char* s) { return std::regex_match(s, std::regex(`"a+$_`")); }" }
 try {
-    Start-VisualStudio "$Work\slow\slow.sln"
+    # The new kind of solution file.
+    $id = (Select-String '^Project.*"(\{[^}]+\})"' slow.sln).Matches[0].Groups[1].Value.Trim('{}').ToLower()
+    Set-Content slow.slnx "<Solution><Configurations><Platform Name=`"x64`" /><BuildType Name=`"Release`" /></Configurations><Project Path=`"slow.vcxproj`" Id=`"$id`" /></Solution>"
+    Remove-Item slow.sln
+    Start-VisualStudio "$Work\slow\slow.slnx"
     $null = HasCommand
     Run 'FASTBuild.BuildSolution'
     $null = Until 120 { @(Get-ChildItem x64\Release\*.obj -ErrorAction Ignore).Count -ge 6 }
