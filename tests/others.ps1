@@ -14,11 +14,13 @@ function Written($name, $block) {
     & $block > "$Logs\$name.log" 2>&1
     $script:rc = $LASTEXITCODE
     $secs = [int]([DateTime]::UtcNow - $start).TotalSeconds
-    $script:new = @(Get-ChildItem . -Recurse -File -Include *.obj, *.res, *.lib, *.exe, *.dll, *.pch, *.ifc, *.winmd | Where-Object LastWriteTimeUtc -ge $start)
+    $script:new = @(Get-ChildItem . -Recurse -File -Include *.obj, *.res, *.lib, *.exe, *.dll, *.pch, *.ifc, *.winmd | Where-Object { $_.LastWriteTimeUtc -ge $start -and $_.FullName -notmatch $random })
     $counts = ($new | Group-Object Extension | Sort-Object Name | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', '
     "== ${name}: rc=$rc, $secs s, written: $(if ($counts) { $counts } else { 'nothing' })"
 }
-function Everything { Get-ChildItem . -Recurse -File -Force -Exclude *.tlog, *.lastbuildstate, *.recipe, *.ipdb, *.iobj, *.ilk | Where-Object FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' | ForEach-Object { $_.FullName.Substring("$pwd".Length) } | Sort-Object }
+# Names that are new in every build, and what vcpkg leaves of packages it built itself.
+$random = '_wpftmp\\|\\\.winmd_cache\\|\\vcpkg\\blds\\|\.Up2Date$'
+function Everything { Get-ChildItem . -Recurse -File -Force -Exclude *.tlog, *.lastbuildstate, *.recipe, *.ipdb, *.iobj, *.ilk | Where-Object { $_.FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' -and $_.FullName -notmatch $random } | ForEach-Object { $_.FullName.Substring("$pwd".Length) } | Sort-Object }
 function Programs { $h = @{}; Get-ChildItem . -Recurse -File -Include *.exe, *.dll | Where-Object FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' | ForEach-Object { $h[$_.FullName.Substring("$pwd".Length)] = $_.Length }; $h }
 function Fail($what) { "FAIL  $what"; $script:failed++ }
 function Show($log, $pattern, $most = 25) {

@@ -41,6 +41,7 @@ public static class Tlogs {
     }
     static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows), Temp = Path.GetFullPath(Path.GetTempPath());
     static bool Counts(string F) {
+        if (F.IndexOf(@"\.WINMD_CACHE\", StringComparison.OrdinalIgnoreCase) > 0) return false; // Has the time in its name.
         // The tools themselves; and the linker reads a compiler's .pdb only for objects that are listed.
         if (F.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase) || F.IndexOf(@"\VC\TOOLS\MSVC\", StringComparison.OrdinalIgnoreCase) > 0 && F.IndexOf(@"\BIN\", StringComparison.OrdinalIgnoreCase) > 0) return false;
         return !F.StartsWith(Windows, StringComparison.OrdinalIgnoreCase) && !F.StartsWith(Temp, StringComparison.OrdinalIgnoreCase);
