@@ -380,6 +380,38 @@ Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' f
 $null = Written 'again' { & $Tool @flags }
 Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' again.log).Count 0
 
+# What the compiler writes beside the object: assembler, browser files, comments, lists of includes. Visual Studio's Clean deletes it.
+# And sources put together in one, which are made while MSBuild builds.
+foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.ninja') {
+    "== more files from the compiler, $mode"
+    $solution = 'small'; $config = 'Release'
+    function Prepare($dir) {
+        Fresh $solution $dir
+        (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Multi', '<ClCompile><AssemblerOutput>All</AssemblerOutput><BrowseInformation>true</BrowseInformation><GenerateXMLDocumentationFiles>true</GenerateXMLDocumentationFiles><GenerateSourceDependencies>true</GenerateSourceDependencies><Multi') | Set-Content app.vcxproj -NoNewline
+        if ($mode -like 'unity*') { (Get-Content app.vcxproj -Raw).Replace('<ClCompile><Ass', '<ClCompile><IncludeInUnityFile>true</IncludeInUnityFile><Ass').Replace('<OutDir>', '<EnableUnitySupport>true</EnableUnitySupport><OutDir>') | Set-Content app.vcxproj -NoNewline }
+    }
+    function Files { (Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\\.vs\\|\.calls\\' -and $_.Extension -notin '.log', '.tlog', '.recipe', '.ipdb', '.iobj', '.lastbuildstate', '.fdb', '.exp' -and $_.Name -notlike "$mode*" } | ForEach-Object { $_.FullName.Substring("$pwd\".Length) } | Sort-Object) -join ' ' }
+    Prepare "small-more-reference-$mode"
+    $want = Written 'reference' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }; $made = Files
+    "      $made"
+    & $devenv small.sln /clean 'Release|x64' | Out-Null; $cleaned = Files
+    Prepare "small-more-$mode"
+    $flags = @('-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode)
+    if ($mode -eq 'cache.bff') { $env:FASTBUILD_CACHE_PATH = "$Work\cache-more"; $flags += '-z', '-a-cache' }
+    Check 'first build' (Written 'first' { & $Tool @flags }) $want
+    Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+    Check 'the same files' (Files) $made
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    & $devenv small.sln /clean 'Release|x64' | Out-Null
+    Check 'and Clean leaves the same' (Files) $cleaned
+    Check 'then everything is built again' (Written 'again' { & $Tool @flags }) $want
+    Check 'the same files again' (Files) $made
+    Touch-Projects
+    $null = Written 'touched' { & $Tool @flags }
+    Check 'and the same commands' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
+}
+Remove-Item Env:FASTBUILD_CACHE_PATH -ErrorAction SilentlyContinue
+
 # A DLL takes from a static library only what it needs. The rest may need something that isn't there.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== a DLL with a static library, $mode"
