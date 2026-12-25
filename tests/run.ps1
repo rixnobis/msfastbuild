@@ -362,6 +362,24 @@ foreach ($mode in 'small.bff', 'small.ninja', 'link.bff') {
     Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' nothing.log).Count 0
 }
 
+# Projects MSBuild can't build: an installer, a Fortran project. Visual Studio builds them afterwards, if it can.
+"== a project MSBuild doesn't know"
+$solution = 'small'; $config = 'Release'
+Fresh $solution 'small-unknown'
+$text = (Get-Content small.sln -Raw).Replace("`r", '')
+$text = $text.Replace('Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "app"', "Project(`"{54435603-DBB4-11D2-8724-00A0C9A8B90C}`") = `"setup`", `"setup.vdproj`", `"{8D0F6A10-1111-4A5B-9C11-000000000009}`"`nEndProject`nProject(`"{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}`") = `"app`"")
+foreach ($what in 'ActiveCfg', 'Build.0') { $line = "`t`t{8D0F6A10-1111-4A5B-9C11-000000000002}.Release|x64.$what = Release|x64`n"; $text = $text.Replace($line, $line + $line.Replace('000000000002', '000000000009').Replace('= Release|x64', '= Release')) }
+Set-Content small.sln $text -NoNewline
+Set-Content setup.vdproj "`"DeployProject`"`n{`n`"VSVersion`" = `"3:800`"`n}"
+$alone = Written 'alone' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
+"      MSBuild alone: $alone"; Select-String 'setup' alone.log | Select-Object -First 2 | ForEach-Object { "      $($_.Line.Trim())" }
+Remove-Item x64 -Recurse
+$flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', 'small.bff'
+Check 'first build' (Written 'first' { & $Tool @flags }) $alone
+Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
+$null = Written 'again' { & $Tool @flags }
+Check 'and without asking for the command lines again' @(Select-String '^Asking MSBuild' again.log).Count 0
+
 # A DLL takes from a static library only what it needs. The rest may need something that isn't there.
 foreach ($mode in 'small.bff', 'small.ninja') {
     "== a DLL with a static library, $mode"
