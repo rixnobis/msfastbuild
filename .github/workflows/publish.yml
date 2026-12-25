@@ -6,7 +6,10 @@ on:
     inputs:
       tag:
         description: 'The release, for instance v0.1.0'
-        required: true
+      publish:
+        description: 'Publish it. Without this, only ask the marketplace for the credential'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,8 +25,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.publish && inputs.tag || github.ref }}
+      - name: Ask the marketplace for a credential
+        shell: pwsh
+        run: |
+          $publisher = (Get-Content extension\publish.json -Raw | ConvertFrom-Json).publisher
+          $token = Invoke-RestMethod -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=marketplace.visualstudio.com" -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" }
+          Write-Host "::add-mask::$($token.value)"
+          $answer = Invoke-RestMethod -Method Post -Uri 'https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1' `
+            -Headers @{ Authorization = "FederatedToken $($token.value)"; Accept = 'application/json'; 'X-Market-CI-Provider' = 'github-actions' } `
+            -ContentType 'application/json' -Body (@{ publisherName = $publisher } | ConvertTo-Json)
+          if (!$answer.credential) { throw 'The marketplace gave no credential' }
+          Write-Host "::add-mask::$($answer.credential)"
+          "The marketplace lets this workflow publish as $publisher"
       - name: Get the release
+        if: inputs.publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,8 +50,10 @@ jobs:
           $version = ([xml](Get-Content extension\source.extension.vsixmanifest)).PackageManifest.Metadata.Identity.Version
           if ("v$version" -ne $env:TAG) { throw "The extension says $version" }
       - name: Publish
-        shell: pwsh
-        run: |
-          nuget install Microsoft.VSSDK.BuildTools -Version 18.13.1091 -OutputDirectory tools -DependencyVersion Ignore
-          & "tools\Microsoft.VSSDK.BuildTools.18.13.1091\tools\vssdk\bin\VsixPublisher.exe" publish -payload msfastbuild.vsix -publishManifest extension\publish.json -oidc
-          exit $LASTEXITCODE
+        if: inputs.publish
+        # Not VsixPublisher itself: 18.13 can't upload and the ones before it can't ask for the credential.
+        uses: madskristensen/publish-marketplace@13c084dbc985120c3e88f5cb194df3b97f39ad3b # v2.2.3
+        with:
+          extension-file: msfastbuild.vsix
+          publish-manifest-file: extension/publish.json
+          oidc: true
