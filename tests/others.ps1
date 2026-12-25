@@ -86,3 +86,4 @@ Written 'again' { & $Tool @flags }
 Show 'again' '^Asking|^Time: '
 if ($script:failed) { "$script:failed failed"; exit 1 }
 'all passed'
+exit 0 # And not what the last build ended with.
