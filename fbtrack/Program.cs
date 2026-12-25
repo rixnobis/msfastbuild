@@ -123,7 +123,7 @@ static class Program
 	static int WriteDown(string Dir, string Self, string Real, List<string> Args)
 	{
 		var Lines = new List<string> { "tool\t" + Self, "real\t" + Real, "cwd\t" + Environment.CurrentDirectory };
-		foreach (string Name in new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH", "PATH", "CL", "_CL_", "LINK", "_LINK_", "TMP", "TEMP", "SystemRoot" })
+		foreach (string Name in new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH", "PATH", "CL", "_CL_", "LINK", "_LINK_", "TMP", "TEMP", "SystemRoot" }.Concat(ForAnalysis(Args)))
 		{
 			string Value = Environment.GetEnvironmentVariable(Name);
 			if (!string.IsNullOrEmpty(Value)) Lines.Add("env\t" + Name + "=" + Value);
@@ -132,6 +132,13 @@ static class Program
 		Lines.AddRange(Args.Select(a => "arg\t" + a));
 		File.WriteAllLines(Path.Combine(Dir, DateTime.UtcNow.Ticks + "-" + Process.GetCurrentProcess().Id + ".rec"), Lines);
 		return 0;
+	}
+
+	// What /analyze is told by variables: the checks beside its own, and directories to leave alone.
+	static IEnumerable<string> ForAnalysis(List<string> Args)
+	{
+		if (!Args.Any(a => a.Length > 1 && string.CompareOrdinal(a, 1, "analyze", 0, 7) == 0)) return new string[0];
+		return Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(n => n.StartsWith("Esp", StringComparison.OrdinalIgnoreCase) || NoCase.Equals(n, "CAExcludePath") || NoCase.Equals(n, "CAEmitSarifLog")).OrderBy(n => n, StringComparer.Ordinal);
 	}
 
 	static string ThisCall;
@@ -144,7 +151,7 @@ static class Program
 		bool Compiler = Tool == "cl" || Tool == "clang-cl";
 		var Parts = new List<string> { Real };
 		Parts.AddRange(Compiler ? Args.Take(FirstSource(Args)) : Args);
-		foreach (string Name in Compiler ? new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIBPATH", "CL", "_CL_" } : new[] { "LIB", "LINK", "_LINK_" })
+		foreach (string Name in Compiler ? new[] { "INCLUDE", "EXTERNAL_INCLUDE", "LIBPATH", "CL", "_CL_" }.Concat(ForAnalysis(Args)) : new[] { "LIB", "LINK", "_LINK_" })
 			Parts.Add(Name + "=" + Environment.GetEnvironmentVariable(Name));
 		using (var Hash = System.Security.Cryptography.SHA256.Create())
 			return BitConverter.ToString(Hash.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", Parts))), 0, 12).Replace("-", "");
@@ -210,7 +217,7 @@ static class Program
 	static IEnumerable<string> Beside(IEnumerable<string> Args, string Source, string Object)
 	{
 		string[] A = Args.ToArray();
-		var Kinds = new[] { new[] { "Fa", ".asm", ".cod" }, new[] { "FR", ".sbr" }, new[] { "Fr", ".sbr" }, new[] { "doc", ".xdc" }, new[] { "sourceDependencies", Path.GetExtension(Source) + ".json" } };
+		var Kinds = new[] { new[] { "Fa", ".asm", ".cod" }, new[] { "FR", ".sbr" }, new[] { "Fr", ".sbr" }, new[] { "doc", ".xdc" }, new[] { "sourceDependencies", Path.GetExtension(Source) + ".json" }, new[] { "analyze:log", ".nativecodeanalysis.xml", ".nativecodeanalysis.sarif" } };
 		if (A.Any(a => a.Length > 1 && string.CompareOrdinal(a, 1, "analyze", 0, 7) == 0))
 			yield return Path.ChangeExtension(Object, ".nativecodeanalysis.xml");
 		for (int I = 0; I < A.Length; I++)
@@ -219,7 +226,7 @@ static class Program
 				if (A[I].Length < 2 || (A[I][0] != '/' && A[I][0] != '-') || string.CompareOrdinal(A[I], 1, Kind[0], 0, Kind[0].Length) != 0) continue;
 				string Name = A[I].Substring(1 + Kind[0].Length).TrimStart(':').Trim('"');
 				if (Name.Length == 0 && Kind[0][0] != 'F' && I + 1 < A.Length) Name = A[I + 1].Trim('"');
-				if (Name.IndexOfAny(Path.GetInvalidPathChars()) >= 0) continue;
+				if (Name.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || Name.LastIndexOf(':') > 1 || Name.StartsWith("includesuppressed") || Name.StartsWith("compilerwarnings")) continue;
 				if (Name.Length > 0 && !Name.EndsWith("\\") && !Name.EndsWith("/") && !Directory.Exists(Name)) yield return Path.GetFullPath(Name);
 				else
 					foreach (string Extension in Kind.Skip(1))

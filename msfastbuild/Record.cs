@@ -371,14 +371,23 @@ namespace msfastbuild
 					throw new NotSupportedException(A + " in " + C.Cwd);
 				if (Z7 && A.Length == 3 && (Is(A, "Zi") || Is(A, "ZI"))) A = "/Z7";
 				if ((A == "/D" || A == "-D" || A == "/U" || A == "-U") && I + 1 < C.Args.Count) { Options.Add(A); Options.Add(C.Args[++I]); continue; }
-				if (Is(A, "analyze:ruleset") && !Is(A, "analyze:rulesetdirectory"))
+				string Rules = new[] { "analyze:external:ruleset", "analyze:ruleset" }.FirstOrDefault(n => Is(A, n) && !Is(A, "analyze:rulesetdirectory"));
+				if (Rules != null)
 				{
-					Reads = RuleSets(C, After(A, "analyze:ruleset"));
-					Options.Add("/analyze:ruleset" + Reads[0]);
+					string Set = After(A, Rules);
+					Reads.AddRange(RuleSets(C, Set));
+					// The compiler looks for it in these directories. Without them only where it runs, which is somewhere else here.
+					Options.Add("/" + Rules + (File.Exists(Rooted(C, Set)) && !C.Args.Any(a => Is(a, "analyze:projectdirectory")) ? Rooted(C, Set) : Set));
+					continue;
+				}
+				string Where = new[] { "analyze:projectdirectory", "analyze:rulesetdirectory" }.FirstOrDefault(n => Is(A, n));
+				if (Where != null)
+				{
+					Options.Add("/" + Where + string.Join(";", After(A, Where).Split(';').Where(d => d.Length > 0).Select(d => Rooted(C, d))));
 					continue;
 				}
 				// One of the project's own may change like any source.
-				if (Is(A, "analyze:plugin") && !After(A, "analyze:plugin").StartsWith(Path.GetDirectoryName(C.Real) + "\\", StringComparison.OrdinalIgnoreCase))
+				if (Is(A, "analyze:plugin") && !After(A, "analyze:plugin").StartsWith(Toolset(C.Real), StringComparison.OrdinalIgnoreCase))
 					throw new NotSupportedException(A + " in " + C.Cwd);
 				string Name = LogForm.IsMatch(A) ? null : ClPaths.FirstOrDefault(n => Is(A, n));
 				if (Name == null || Name == "FR" && A.Length == 3) { Options.Add(A); continue; }
@@ -436,24 +445,34 @@ namespace msfastbuild
 			}
 		}
 
-		// A rule set for /analyze and the ones it includes.
+		// The directory with all of Visual Studio's C++ tools, for this machine and for others.
+		static string Toolset(string Tool)
+		{
+			int At = Tool.IndexOf("\\VC\\Tools\\", StringComparison.OrdinalIgnoreCase);
+			return At < 0 ? Path.GetDirectoryName(Tool) + "\\" : Tool.Substring(0, At + 4);
+		}
+
+		// A rule set for /analyze and the ones it includes. Where there are several of a name, all of them count.
 		static List<string> RuleSets(Call C, string First)
 		{
-			string[] Dirs = C.Args.Where(a => Is(a, "analyze:rulesetdirectory")).SelectMany(a => After(a, "analyze:rulesetdirectory").Split(';')).Where(d => d.Length > 0).ToArray();
+			List<string> Dirs = new[] { "analyze:projectdirectory", "analyze:rulesetdirectory" }.SelectMany(n => C.Args.Where(a => Is(a, n)).SelectMany(a => After(a, n).Split(';'))).Where(d => d.Length > 0).Concat(new[] { C.Cwd }).ToList();
 			var Found = new List<string>();
 			Action<string, string> Add = null;
 			Add = (Name, From) =>
 			{
-				string File_ = new[] { From }.Concat(Dirs).Select(d => Path.GetFullPath(Path.Combine(C.Cwd, d, Name))).FirstOrDefault(File.Exists);
-				if (File_ == null) throw new NotSupportedException("a rule set that isn't there, " + Name + ", in " + C.Cwd);
-				if (Found.Contains(File_, StringComparer.OrdinalIgnoreCase)) return;
-				Found.Add(File_);
-				try
+				List<string> Files = Dirs.Concat(new[] { From }).Select(d => Path.GetFullPath(Path.Combine(C.Cwd, d, Name))).Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToList();
+				if (Files.Count == 0) throw new NotSupportedException("a rule set that isn't there, " + Name + ", in " + C.Cwd);
+				foreach (string File_ in Files.Where(f => !Found.Contains(f, StringComparer.OrdinalIgnoreCase)))
 				{
-					foreach (var Include in System.Xml.Linq.XDocument.Load(File_).Descendants("Include").Select(i => i.Attribute("Path")).Where(p => p != null))
-						Add(Environment.ExpandEnvironmentVariables(Include.Value), Path.GetDirectoryName(File_));
+					Found.Add(File_);
+					try
+					{
+						using (var Reader = System.Xml.XmlReader.Create(File_, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Ignore, XmlResolver = null }))
+							foreach (var Include in System.Xml.Linq.XDocument.Load(Reader).Descendants().Where(e => e.Name.LocalName == "Include").Select(i => i.Attribute("Path")).Where(p => p != null).ToList())
+								Add(Environment.ExpandEnvironmentVariables(Include.Value), Path.GetDirectoryName(File_));
+					}
+					catch (Exception E) when (E is System.Xml.XmlException || E is IOException || E is UnauthorizedAccessException) { throw new NotSupportedException("a rule set nobody can read, " + File_); }
 				}
-				catch (System.Xml.XmlException) { throw new NotSupportedException("a rule set nobody can read, " + File_); }
 			};
 			Add(First, C.Cwd);
 			return Found;

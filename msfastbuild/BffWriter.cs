@@ -118,12 +118,19 @@ namespace msfastbuild
 		void WritePrecompile(Step S)
 		{
 			string Compiler_ = Compiler(S), Node = NewNode(S);
-			Bff.AppendFormat("ObjectList({0})\n{{\n\t.Compiler = {1}\n\t.PCHInputFile = {2}\n\t.PCHOutputFile = {3}\n\t.PCHOptions = {4}\n\t.CompilerOptions = {5}\n}}\n\n",
-				Text(Node), Text(Compiler_), Text(S.Inputs[0]), Text(S.Precompiled), Text("\"%1\" /Fo\"" + S.Output + "\" " + Options(S)), Text("\"%1\" /Fo\"%2\" /c"));
+			Bff.AppendFormat("ObjectList({0})\n{{\n\t.Compiler = {1}\n\t.PCHInputFile = {2}\n\t.PCHOutputFile = {3}\n\t.PCHOptions = {4}\n\t.CompilerOptions = {5}\n{6}}}\n\n",
+				Text(Node), Text(Compiler_), Text(S.Inputs[0]), Text(S.Precompiled), Text("\"%1\" /Fo\"" + S.Output + "\" " + Options(S)), Text("\"%1\" /Fo\"%2\" /c"), OnlyHere(S));
 		}
 
 		// cl's options for files beside the object.
-		static readonly string[] More = { "FA", "Fa", "FR", "Fr", "Fi", "doc", "sourceDependencies" };
+		static readonly string[] More = { "FA", "Fa", "FR", "Fr", "Fi", "doc", "sourceDependencies", "analyze:log" };
+
+		// Another machine and the cache only give back the object, and don't know what else it depends on.
+		static string OnlyHere(Step S)
+		{
+			bool Is = S.Reads.Count > 0 || S.Kind <= StepKind.Compile && S.Options.Any(o => More.Any(m => o.Length > 1 && string.CompareOrdinal(o, 1, m, 0, m.Length) == 0));
+			return Is ? "\t.AllowDistribution = false\n\t.AllowCaching = false\n" : "";
+		}
 
 		void WriteObjects(List<Step> Steps)
 		{
@@ -135,9 +142,7 @@ namespace msfastbuild
 			Bff.AppendFormat("\t.CompilerOutputPath = {0}\n\t.CompilerOutputExtension = {1}\n", Text(N.Dir), Text(N.Extension));
 			if (N.Prefix.Length > 0) Bff.AppendFormat("\t.CompilerOutputPrefix = {0}\n", Text(N.Prefix));
 			if (S.Precompiled != null) Bff.AppendFormat("\t.PCHOutputFile = {0}\n", Text(S.Precompiled));
-			// Another machine and the cache only give back the object.
-			if (S.Kind == StepKind.Compile && S.Reads.Count > 0 || S.Kind == StepKind.Compile && S.Options.Any(o => More.Any(m => o.Length > 1 && string.CompareOrdinal(o, 1, m, 0, m.Length) == 0)))
-				Bff.Append("\t.AllowDistribution = false\n\t.AllowCaching = false\n");
+			Bff.Append(OnlyHere(S));
 			Bff.AppendFormat("\t.CompilerInputFiles = {{ {0} }}\n}}\n\n", string.Join(",\n\t\t", Steps.Select(s => Text(s.Inputs[0]))));
 		}
 
