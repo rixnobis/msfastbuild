@@ -39,12 +39,13 @@ try {
     [IO.File]::WriteAllText("$pwd\other.cc", $code)
 
     "== typed, and not saved"
-    T { $null = $dte.ItemOperations.OpenFile("$pwd\other.cc") }
+    # Not other.cc, whose old text the editor may still have.
+    T { $null = $dte.ItemOperations.OpenFile("$pwd\main.cc") }
     T { $s = $dte.ActiveDocument.Selection; $s.EndOfDocument($false); $s.Insert('// typed') }
-    Check 'it is not on the disk yet' ([IO.File]::ReadAllText("$pwd\other.cc") -match 'typed') $false
+    Check 'it is not on the disk yet' ([IO.File]::ReadAllText("$pwd\main.cc") -match 'typed') $false
     Clear-Panes; Run 'FASTBuild.BuildSolution'; Finish
     Check 'it builds' $result 'FASTBuild is done'
-    Check 'what was typed' ([IO.File]::ReadAllText("$pwd\other.cc") -match 'typed') $true
+    Check 'what was typed' ([IO.File]::ReadAllText("$pwd\main.cc") -match 'typed') $true
     Check 'then Visual Studio finds nothing to do' ((Summary) -match '^Build: 0 succeeded, 0 failed, 2 up-to-date') $true
 
     "== one project"
