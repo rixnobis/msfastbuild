@@ -47,12 +47,15 @@ namespace msfastbuild
 		public const string Properties = " /p:PostBuildEventUseInBuild=false";
 
 		// The calls stay the same until a project, something it imports or the input of a custom step changes.
-		public static bool StillValid(string Dir, string Settings)
+		public static bool StillValid(string Dir, string Settings, out string Changed)
 		{
+			Changed = null;
 			string Name = Path.Combine(Dir, "inputs.txt");
 			if (!File.Exists(Name)) return false;
 			string[] Lines = File.ReadAllLines(Name);
-			return Lines[0] == Settings && Lines.Skip(1).All(l => l == Stamp(l.Substring(l.IndexOf('|') + 1)));
+			if (Lines[0] != Settings) return false;
+			Changed = Lines.Skip(1).Where(l => l != Stamp(l.Substring(l.IndexOf('|') + 1))).Select(l => l.Substring(l.IndexOf('|') + 1)).FirstOrDefault();
+			return Changed == null;
 		}
 
 		// The project, configuration and platform of each pre-build event.

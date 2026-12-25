@@ -200,12 +200,13 @@ namespace msfastbuild
 
 			string Calls = Output + ".calls";
 			string Settings = O.Config + "|" + O.Platform + "|" + M.Target + "|" + M.Exe + "|" + File.GetLastWriteTimeUtc(Assembly.GetExecutingAssembly().Location).Ticks;
-			if (O.AlwaysRegenerate || !Record.StillValid(Calls, Settings))
+			string Changed;
+			if (!Record.StillValid(Calls, Settings, out Changed) || O.AlwaysRegenerate)
 			{
 				if (Directory.Exists(Calls))
 					Directory.Delete(Calls, true);
 				Directory.CreateDirectory(Calls);
-				Console.WriteLine("Asking MSBuild for its command lines");
+				Console.WriteLine("Asking MSBuild for its command lines" + (Changed == null ? "" : ", as this has changed: " + Changed));
 				MSBuild.WriteTargets(Output + ".record.targets", Record.Targets);
 				// A step that fails here gets its second chance in the last pass, and the calls after it are asked for again next time.
 				bool Complete = M.Record(Calls, Output + ".record.targets");
