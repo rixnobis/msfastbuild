@@ -90,7 +90,7 @@ foreach ($case in $cases) {
         Check 'it did ask' @(Select-String '^Asking MSBuild' touched.log).Count 1
         Check 'and got the same answer' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line
         Check 'Clean leaves what it always leaves' (Cleaned) $want.cleaned
-        Check 'then everything is built again' ((Written 'cleaned' { & $Tool @flags }) -replace ' .*') 'rc=0'
+        Check 'then everything is built again' (Written 'cleaned' { & $Tool @flags }) $want.first
         Check 'and runs' (($case.run | ForEach-Object { if (Test-Path $_) { & $_ } else { "no $_" } }) -join ' ') $case.prints
     }
 }
@@ -305,14 +305,19 @@ echo linked %MSFB_TEST% a;b^&amp;c ''d'' 100%%&gt;&gt;"$(ProjectDir)links.txt"</
     Check 'nothing left for Visual Studio' (Written 'devenv2' { & $devenv $file /build 'Release|x64' }) 'rc=0'
 }
 
-# An event that runs a program of the same solution.
-foreach ($mode in 'small.bff', 'small.ninja') {
-    "== pre-build event with a program, $mode"
+# An event or a custom step that runs a program of the same solution.
+foreach ($mode in 'small.bff', 'small.ninja', 'step.bff', 'step.ninja') {
+    "== pre-build event or step with a program, $mode"
     $solution = 'small'; $config = 'Release'
     Fresh $solution "small-generator-$mode"
     $app = Get-Content app.vcxproj -Raw
     $app -replace '<ItemGroup><(ClCompile|ProjectReference) .*\r?\n', '' -replace '000000000002', '000000000003' -replace '(?=  <Import Project="\$\(VCTargetsPath\)\\Microsoft.Cpp.targets")', "  <ItemGroup><ClCompile Include=`"gen.cc`" /></ItemGroup>`n" | Set-Content gen.vcxproj -NoNewline
     $app.Replace('<Link>', '<PreBuildEvent><Command>"$(OutDir)gen.exe" &gt; "$(ProjectDir)version.h"</Command></PreBuildEvent><Link>').Replace('<ProjectReference Include="big', '<ProjectReference Include="gen.vcxproj"><Project>{8D0F6A10-1111-4A5B-9C11-000000000003}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference><ProjectReference Include="big') | Set-Content app.vcxproj -NoNewline
+    if ($mode -like 'step*') {
+        $step = [regex]::Match((Get-Content app.vcxproj -Raw), '(?s)<PreBuildEvent><Command>(.*?)</Command></PreBuildEvent>')
+        (Get-Content app.vcxproj -Raw).Replace($step.Value, '') -replace '(?=  <Import Project="\$\(VCTargetsPath\)\\Microsoft.Cpp.targets")', "  <ItemGroup><CustomBuild Include=`"gen.txt`"><Command>$($step.Groups[1].Value)</Command><Outputs>version.h</Outputs><AdditionalInputs>x64\Release\gen.exe</AdditionalInputs></CustomBuild></ItemGroup>`n" | Set-Content app.vcxproj -NoNewline
+        Set-Content gen.txt 'x'
+    }
     $text = Get-Content small.sln -Raw
     $text = $text.Replace('Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "app"', "Project(`"{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}`") = `"gen`", `"gen.vcxproj`", `"{8D0F6A10-1111-4A5B-9C11-000000000003}`"`nEndProject`nProject(`"{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}`") = `"app`"")
     foreach ($what in 'ActiveCfg', 'Build.0') { $line = "`t`t{8D0F6A10-1111-4A5B-9C11-000000000002}.Release|x64.$what = Release|x64`n"; $text = $text.Replace("`r", '').Replace($line, $line + $line.Replace('000000000002', '000000000003')) }
@@ -325,23 +330,32 @@ foreach ($mode in 'small.bff', 'small.ninja') {
     (Get-Content gen.cc -Raw).Replace('O 4', 'O 5') | Set-Content gen.cc -NoNewline
     Check 'another generator' ((Written 'second' { & $Tool @flags }) -replace ' .*') 'rc=0'
     Check 'what it writes is in the program' (& .\x64\Release\app.exe) 8
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    $null = Written 'third' { & $Tool @flags }
+    Check 'the generator is no reason to ask again' @(Select-String '^Asking MSBuild' third.log).Count 0
+    Check 'still in the program' (& .\x64\Release\app.exe) 8
 }
 
 # Steps after the link, which want the program: one of the project's own, and the manifest beside it.
-foreach ($mode in 'small.bff', 'small.ninja') {
+foreach ($mode in 'small.bff', 'small.ninja', 'link.bff') {
     "== steps after the link, $mode"
     $solution = 'small'; $config = 'Release'
     Fresh $solution "small-after-$mode"
     (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<EmbedManifest>false</EmbedManifest><OutDir>').Replace('<Link>', '<CustomBuildStep><Command>"$(TargetPath)" &gt; ran.txt</Command><Outputs>ran.txt</Outputs><Inputs>$(TargetPath)</Inputs></CustomBuildStep><Link>') | Set-Content app.vcxproj -NoNewline
+    if ($mode -eq 'link.bff') { (Get-Content app.vcxproj -Raw).Replace('<OutDir>', '<CustomBuildAfterTargets>Link</CustomBuildAfterTargets><OutDir>') | Set-Content app.vcxproj -NoNewline }
+    # And one that wants a static library.
+    (Get-Content biglibraryname1234.vcxproj -Raw).Replace('</ItemDefinitionGroup>', '<CustomBuildStep><Command>copy "$(TargetPath)" copied.bin</Command><Outputs>copied.bin</Outputs><Inputs>$(TargetPath)</Inputs></CustomBuildStep></ItemDefinitionGroup>') | Set-Content biglibraryname1234.vcxproj -NoNewline
     $null = Written 'reference' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }
     Check 'the step runs with MSBuild alone' (Get-Content ran.txt) 7
     Check 'and there is a manifest' (Test-Path x64\Release\app.exe.manifest) $true
-    Remove-Item x64 -Recurse; Remove-Item ran.txt
+    Check 'the step of the library too' (Test-Path copied.bin) $true
+    Remove-Item x64 -Recurse; Remove-Item ran.txt, copied.bin
     $flags = '-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode
     Check 'first build' ((Written 'first' { & $Tool @flags }) -replace ' .*') 'rc=0'
     Check 'without a word about errors' (Select-String 'error|warning' first.log | ForEach-Object Line) ''
     Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
     Check 'the step ran' (Get-Content ran.txt) 7
+    Check 'the step of the library too' (Test-Path copied.bin) $true
     Check 'and there is a manifest' (Test-Path x64\Release\app.exe.manifest) $true
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
     Check 'msfastbuild with nothing to do' (Written 'nothing' { & $Tool @flags }) 'rc=0'

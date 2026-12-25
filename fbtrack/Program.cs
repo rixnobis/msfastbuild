@@ -355,8 +355,16 @@ static class Program
 		StopTracking();
 		var Written = new List<string> { Output };
 		// Visual Studio's Clean deletes what is listed here.
-		foreach (string Option in new[] { "PDB:", "IMPLIB:", "MANIFESTFILE:", "MAP:", "PDBSTRIPPED:", "ILK:" })
-			Written.AddRange(Args.Where(a => IsOption(a, Option)).Select(a => Path.GetFullPath(a.Substring(1 + Option.Length).Trim('"'))).Where(File.Exists));
+		foreach (string Option in new[] { "PDB:", "IMPLIB:", "MANIFESTFILE:", "MAP:", "PDBSTRIPPED:", "ILK:", "LTCGOUT:" })
+			foreach (string File_ in Args.Where(a => IsOption(a, Option)).Select(a => Path.GetFullPath(a.Substring(1 + Option.Length).Trim('"'))))
+			{
+				Written.Add(File_);
+				if (Option == "IMPLIB:") Written.Add(Path.ChangeExtension(File_, ".exp"));
+				if (Option == "LTCGOUT:") Written.Add(Path.ChangeExtension(File_, ".ipdb"));
+			}
+		// One that is older than an input isn't from this link, and MSBuild would link again over it.
+		DateTime Newest = Inputs.Select(TimeOf).DefaultIfEmpty(DateTime.MinValue).Max();
+		Written.RemoveAll(w => TimeOf(w) == DateTime.MaxValue || TimeOf(w) < Newest);
 		Func<IEnumerable<string>, string> Entry = l => Root + "\r\n" + string.Concat(l.Select(f => f.ToUpperInvariant() + "\r\n"));
 		WriteTracking(Self, Entry(Inputs), Entry(Written));
 		return 0;

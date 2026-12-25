@@ -203,6 +203,7 @@ namespace msfastbuild
 			string Changed;
 			if (!Record.StillValid(Calls, Settings, out Changed) || O.AlwaysRegenerate)
 			{
+				if (O.AlwaysRegenerate) Changed = null;
 				if (Directory.Exists(Calls))
 					Directory.Delete(Calls, true);
 				Directory.CreateDirectory(Calls);
@@ -263,6 +264,7 @@ namespace msfastbuild
 			}
 			Took("build");
 			bool Good = M.Build(Manifest);
+			if (Good && One == null) Record.SaveOutputs(Calls, P);
 			Took("MSBuild");
 			Console.WriteLine("Time: " + string.Join(", ", Times));
 			return Good ? 0 : 1;

@@ -39,6 +39,9 @@ namespace msfastbuild
 			+ "  <Target Name=\"MsfastbuildRecordPreLink\" BeforeTargets=\"Link;Lib\" Condition=\"'$(MsfastbuildPreLinkUse)' != 'false'\">\n    <PropertyGroup><MsfastbuildPreLink>%(PreLinkEvent.Command)</MsfastbuildPreLink></PropertyGroup>\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).prelink\" Overwrite=\"true\" Lines=\"$(MSBuildProjectFullPath)|$(TargetPath)|$(Configuration)|$(Platform);$([MSBuild]::Escape('$(MsfastbuildPreLink)'))\" Condition=\"'$(MsfastbuildPreLink)' != ''\" />\n  </Target>\n"
 			// What comes after the link wants a program that isn't there yet: the manifest tool, a custom build step, regsvr32, vcpkg.
 			+ "  <Target Name=\"MsfastbuildRecordLinked\" AfterTargets=\"Link\">\n    <PropertyGroup><LinkSkippedExecution>true</LinkSkippedExecution><VcpkgApplocalDeps>false</VcpkgApplocalDeps></PropertyGroup>\n    <ItemGroup><Manifest Remove=\"@(Manifest)\" /><CustomBuildStep Remove=\"@(CustomBuildStep)\" /><XdcMake Remove=\"@(XdcMake)\" /><BscMake Remove=\"@(BscMake)\" /></ItemGroup>\n  </Target>\n"
+			+ "  <Target Name=\"MsfastbuildRecordArchived\" AfterTargets=\"Lib\" Condition=\"'$(ConfigurationType)' == 'StaticLibrary'\">\n    <ItemGroup><CustomBuildStep Remove=\"@(CustomBuildStep)\" /><XdcMake Remove=\"@(XdcMake)\" /><BscMake Remove=\"@(BscMake)\" /></ItemGroup>\n  </Target>\n"
+			// A step set to run after Link or Lib would come before these two.
+			+ "  <PropertyGroup>\n    <CustomBuildAfterTargets Condition=\"'$(CustomBuildAfterTargets)' == 'Link'\">MsfastbuildRecordLinked</CustomBuildAfterTargets>\n    <CustomBuildAfterTargets Condition=\"'$(CustomBuildAfterTargets)' == 'Lib'\">MsfastbuildRecordArchived</CustomBuildAfterTargets>\n  </PropertyGroup>\n"
 			// What the calls depend on, for StillValid.
 			+ "  <Target Name=\"MsfastbuildRecordInputs\" BeforeTargets=\"PrepareForBuild\">\n    <WriteLinesToFile File=\"$(MSFB_CALLS)\\$([MSBuild]::StableStringHash('$(MSBuildProjectFullPath)')).in\" Overwrite=\"true\""
 			+ " Lines=\"P|$(MSBuildProjectFullPath)|$(Configuration)|$(Platform)|$(TargetPath)|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntDir)'))|$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(TLogLocation)'));@(CustomBuild->'%(FullPath)');@(CustomBuild->'%(AdditionalInputs)')\" />\n  </Target>\n</Project>\n";
@@ -53,7 +56,7 @@ namespace msfastbuild
 			string Name = Path.Combine(Dir, "inputs.txt");
 			if (!File.Exists(Name)) return false;
 			string[] Lines = File.ReadAllLines(Name);
-			if (Lines[0] != Settings) return false;
+			if (Lines[0] != Settings) { Changed = "msfastbuild or Visual Studio"; return false; }
 			Changed = Lines.Skip(1).Where(l => l != Stamp(l.Substring(l.IndexOf('|') + 1))).Select(l => l.Substring(l.IndexOf('|') + 1)).FirstOrDefault();
 			return Changed == null;
 		}
@@ -67,6 +70,22 @@ namespace msfastbuild
 		static string Stamp(string Name)
 		{
 			return (File.Exists(Name) ? File.GetLastWriteTimeUtc(Name).Ticks : 0) + "|" + Name;
+		}
+
+		// Custom steps can read what the build makes: a program of the same solution, a precompiled header. The last pass has
+		// just run these steps, so that is no reason to ask again.
+		public static void SaveOutputs(string Dir, Plan P)
+		{
+			string Name = Path.Combine(Dir, "inputs.txt");
+			if (!File.Exists(Name)) return;
+			var Made = new HashSet<string>(P.Steps.SelectMany(s => s.Outputs).Concat(P.Left).Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
+			string[] Lines = File.ReadAllLines(Name);
+			for (int I = 1; I < Lines.Length; I++)
+			{
+				string File_ = Lines[I].Substring(Lines[I].IndexOf('|') + 1);
+				if (Made.Contains(File_)) Lines[I] = Stamp(File_);
+			}
+			File.WriteAllLines(Name, Lines);
 		}
 
 		public static void SaveInputs(string Dir, string Settings, MSBuild M, bool Complete)
