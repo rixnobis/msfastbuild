@@ -79,7 +79,11 @@ jobs:
             Invoke-WebRequest https://download.qt.io/official_releases/vsaddin/3.5.0/qt-vsaddin-msbuild-3.5.0.zip -OutFile qtmsbuild.zip
             Expand-Archive qtmsbuild.zip "$tools\QtMsBuild"; Remove-Item qtmsbuild.zip
             New-Item "HKCU:\Software\QtProject\QtVsTools\Versions\$qt" -Force | New-ItemProperty -Name InstallDir -Value "$tools\$qt\msvc2019_64" | Out-Null
-            $python = (Get-ChildItem "$env:RUNNER_TOOL_CACHE\Python\3.10.*\x64" | Select-Object -Last 1).FullName
+            # Kactus2 wants Python 3.10.
+            Invoke-WebRequest https://www.nuget.org/api/v2/package/python/3.10.11 -OutFile python.zip
+            Expand-Archive python.zip "$tools\python"; Remove-Item python.zip
+            $python = "$tools\python\tools"
+            if (-not (Test-Path $python\include\Python.h)) { exit 1 }
             "QtMsBuild=$tools\QtMsBuild", "QTDIR=$tools\$qt\msvc2019_64", "PYTHON_DIR=$python" | Add-Content $env:GITHUB_ENV
             "$tools\$qt\msvc2019_64\bin" | Add-Content $env:GITHUB_PATH
             if (-not (Get-Command swig -ErrorAction SilentlyContinue)) { choco install swig -y --no-progress | Select-Object -Last 3 }

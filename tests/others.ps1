@@ -19,7 +19,7 @@ function Written($name, $block) {
     "== ${name}: rc=$rc, $secs s, written: $(if ($counts) { $counts } else { 'nothing' })"
 }
 # Names that are new in every build, and what vcpkg leaves of packages it built itself.
-$random = '_wpftmp\\|\\\.winmd_cache\\|\\vcpkg\\blds\\|\.Up2Date$'
+$random = '_wpftmp\\|\\\.winmd_cache\\|\\vcpkg\\blds\\|\\qt\\qmake\\[0-9a-f]{32}\\|\.Up2Date$'
 function Everything { Get-ChildItem . -Recurse -File -Force -Exclude *.tlog, *.lastbuildstate, *.recipe, *.ipdb, *.iobj, *.ilk | Where-Object { $_.FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' -and $_.FullName -notmatch $random } | ForEach-Object { $_.FullName.Substring("$pwd".Length) } | Sort-Object }
 function Programs { $h = @{}; Get-ChildItem . -Recurse -File -Include *.exe, *.dll | Where-Object FullName -notmatch '\\(\.git|\.vs|msfastbuild-test)\\' | ForEach-Object { $h[$_.FullName.Substring("$pwd".Length)] = $_.Length }; $h }
 function Fail($what) { "FAIL  $what"; $script:failed++ }
