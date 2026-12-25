@@ -26,7 +26,7 @@ So the options are the ones Visual Studio uses, and a file FASTBuild can't build
 
 ### ninja
 
-With a name that ends in `.ninja`, `-o MySolution-release.ninja` writes the same commands for [ninja](https://ninja-build.org) and builds with the one that comes with Visual Studio. FASTBuild isn't needed then, but there is no cache and no distribution either.
+With a name that ends in `.ninja`, `-o MySolution-release.ninja` writes the same commands for [ninja](https://ninja-build.org) and builds with the one that comes with Visual Studio. FASTBuild isn't needed then, but there is no cache and no distribution either. ninja doesn't notice changes to headers in folders with `Program Files` or `Microsoft Visual Studio` in their name.
 
 ## In Visual Studio
 

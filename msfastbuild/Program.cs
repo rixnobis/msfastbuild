@@ -329,6 +329,9 @@ namespace msfastbuild
 			Step Compile = P.Steps.FirstOrDefault(s => s.Kind <= StepKind.Compile);
 			if (Compile != null && !NinjaWriter.IsUnderstood(Compile, Output + ".d"))
 				throw new NotSupportedException("ninja needs a compiler that can speak English, with the English language pack of Visual Studio");
+			// ninja takes everything with such a name for a part of Windows or Visual Studio, and forgets that it was included.
+			if (P.Steps.Any(s => s.Kind <= StepKind.Compile && new[] { "program files", "microsoft visual studio" }.Any(n => s.Inputs[0].IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0)))
+				throw new NotSupportedException("ninja doesn't look after headers in folders with \"Program Files\" or \"Microsoft Visual Studio\" in their name");
 			NinjaWriter.Write(P, Output, Ninja);
 			if (O.GenerateOnly)
 				return null;
