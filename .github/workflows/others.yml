@@ -39,6 +39,7 @@ jobs:
           - { name: dolphin, repo: dolphin-emu/dolphin, solution: build/*.sln*, cmake: -A x64 }
           - { name: translucenttb, repo: TranslucentTB/TranslucentTB, solution: TranslucentTB.slnx }
           - { name: cataclysm, repo: CleverRaven/Cataclysm-DDA, solution: msvc-full-features/Cataclysm-vcpkg-static.sln }
+          - { name: kactus, repo: kactus2/kactus2dev, solution: Kactus2_Solution_vs2022.sln, qt: 6.2.4 }
           - { name: terminal, repo: microsoft/terminal, solution: OpenConsole.slnx }
     name: ${{ matrix.name }}
     runs-on: windows-2025-vs2026
@@ -71,6 +72,20 @@ jobs:
           if ('${{ matrix.name }}' -eq 'imgui') { Get-ChildItem *.vcxproj -Recurse | ForEach-Object { ((Get-Content $_ -Raw).Replace('>8.1<', '>10.0<') -replace 'v14[01]<', 'v143<') | Set-Content $_ -NoNewline } }
           if ('${{ matrix.name }}' -in 'cataclysm', 'translucenttb') { & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" integrate install }
           if ('${{ matrix.name }}' -eq 'terminal') { nuget restore OpenConsole.slnx -Verbosity quiet; nuget restore dep\nuget\packages.config -PackagesDirectory packages -Verbosity quiet }
+          if ('${{ matrix.qt }}') {
+            # What installing Qt and Qt VS Tools leaves behind: Qt, its MSBuild files and where they are.
+            $qt = '${{ matrix.qt }}'; $tools = "$env:RUNNER_TEMP\qt"
+            pip install -q aqtinstall; aqt install-qt windows desktop $qt win64_msvc2019_64 -O $tools
+            Invoke-WebRequest https://download.qt.io/official_releases/vsaddin/3.5.0/qt-vsaddin-msbuild-3.5.0.zip -OutFile qtmsbuild.zip
+            Expand-Archive qtmsbuild.zip "$tools\QtMsBuild"; Remove-Item qtmsbuild.zip
+            New-Item "HKCU:\Software\QtProject\QtVsTools\Versions\$qt" -Force | New-ItemProperty -Name InstallDir -Value "$tools\$qt\msvc2019_64" | Out-Null
+            $python = (Get-ChildItem "$env:RUNNER_TOOL_CACHE\Python\3.10.*\x64" | Select-Object -Last 1).FullName
+            "QtMsBuild=$tools\QtMsBuild", "QTDIR=$tools\$qt\msvc2019_64", "PYTHON_DIR=$python" | Add-Content $env:GITHUB_ENV
+            "$tools\$qt\msvc2019_64\bin" | Add-Content $env:GITHUB_PATH
+            if (-not (Get-Command swig -ErrorAction SilentlyContinue)) { choco install swig -y --no-progress | Select-Object -Last 3 }
+            $env:QtMsBuild = "$tools\QtMsBuild"
+            Get-ChildItem $tools\QtMsBuild; "python: $python"; (Get-Command swig).Source; (Get-Command cp).Source
+          }
           if ('${{ matrix.cmake }}') {
             cmake -S . -B build -G "Visual Studio 18 2026" ${{ matrix.cmake }}
             if ($LASTEXITCODE) { exit 1 }
