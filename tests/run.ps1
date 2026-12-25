@@ -392,21 +392,23 @@ foreach ($mode in 'small.bff', 'small.ninja', 'cache.bff', 'unity.bff', 'unity.n
     }
     function Files { (Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notmatch '\\\.vs\\|\.calls\\|\.ninja\.d\\|FileListAbsolute' -and $_.Extension -notin '.log', '.tlog', '.recipe', '.ipdb', '.iobj', '.lastbuildstate', '.fdb', '.exp' -and $_.Name -notlike "$mode*" } | ForEach-Object { $_.FullName.Substring("$pwd\".Length) } | Sort-Object) -join ' ' }
     Prepare "small-more-reference-$mode"
-    $want = Written 'reference' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }; $made = Files
+    # The name of a unity file is made from the directory it is in.
+    function Plain($names) { "$names" -replace 'unity_[0-9a-z]{16}', 'unity_NAME' }
+    $want = Plain (Written 'reference' { & $msbuild small.sln /nologo /nr:false /p:Configuration=Release /p:Platform=x64 }); $made = Plain (Files)
     "      $made"
-    & $devenv small.sln /clean 'Release|x64' | Out-Null; $cleaned = Files
+    & $devenv small.sln /clean 'Release|x64' | Out-Null; $cleaned = Plain (Files)
     Prepare "small-more-$mode"
     $flags = @('-s', 'small.sln', '-c', 'Release', '-f', 'x64', '-b', $FBuild, '-o', $mode)
     if ($mode -eq 'cache.bff') { $env:FASTBUILD_CACHE_PATH = "$Work\cache-more"; $flags += '-z', '-a-cache' }
-    Check 'first build' (Written 'first' { & $Tool @flags }) $want
+    Check 'first build' (Plain (Written 'first' { & $Tool @flags })) $want
     Check 'all of it before MSBuild' @(Select-String '^\s+building (?!.*app\.res)' first.log).Count 0
     if ($mode -like 'unity*') { Check 'one object for two sources' ($made -like '*unity_*.obj*') $true }
-    Check 'the same files' (Files) $made
+    Check 'the same files' (Plain (Files)) $made
     Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
     & $devenv small.sln /clean 'Release|x64' | Out-Null
-    Check 'and Clean leaves the same' (Files) $cleaned
-    Check 'then everything is built again' (Written 'again' { & $Tool @flags }) $want
-    Check 'the same files again' (Files) $made
+    Check 'and Clean leaves the same' (Plain (Files)) $cleaned
+    Check 'then everything is built again' (Plain (Written 'again' { & $Tool @flags })) $want
+    Check 'the same files again' (Plain (Files)) $made
     Get-ChildItem *.vcxproj | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow }
     $null = Written 'touched' { & $Tool @flags }
     Check 'and the same commands' (Select-String '^MSBuild asked' touched.log).Line (Select-String '^MSBuild asked' first.log).Line

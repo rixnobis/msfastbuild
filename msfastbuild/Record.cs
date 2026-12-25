@@ -371,7 +371,7 @@ namespace msfastbuild
 					throw new NotSupportedException(A + " in " + C.Cwd);
 				if (Z7 && A.Length == 3 && (Is(A, "Zi") || Is(A, "ZI"))) A = "/Z7";
 				if ((A == "/D" || A == "-D" || A == "/U" || A == "-U") && I + 1 < C.Args.Count) { Options.Add(A); Options.Add(C.Args[++I]); continue; }
-				if (Is(A, "analyze:ruleset"))
+				if (Is(A, "analyze:ruleset") && !Is(A, "analyze:rulesetdirectory"))
 				{
 					Reads = RuleSets(C, After(A, "analyze:ruleset"));
 					Options.Add("/analyze:ruleset" + Reads[0]);
