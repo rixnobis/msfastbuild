@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="msfastbuild.rixnobis" Version="0.1.0" Language="en-US" Publisher="rixnobis" />
+    <Identity Id="msfastbuild.rixnobis" Version="0.1.0" Language="en-US" Publisher="Grumpycoders" />
     <DisplayName>msfastbuild</DisplayName>
     <Description xml:space="preserve">Builds any C++ solution through FASTBuild, on all cores and on other machines, and shows it while it runs. Visual Studio finishes the build, so F5 afterwards rebuilds only what you edit.</Description>
     <MoreInfo>https://github.com/rixnobis/msfastbuild</MoreInfo>
