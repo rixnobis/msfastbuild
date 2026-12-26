@@ -3,7 +3,8 @@ name: Build
 on:
   push:
     branches: ['**']
-    tags: ['v[1-9]*']
+    # Three numbers: the tags from before the extension have two.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
 
 permissions:
