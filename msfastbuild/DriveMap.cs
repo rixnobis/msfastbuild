@@ -49,8 +49,17 @@ namespace msfastbuild
 			return Dir.TrimEnd('\\');
 		}
 
+		// An argument gets its drive before its quotes, which a checkout with a space in its name would need and another one wouldn't.
+		public static string ToDrive(string Arg)
+		{
+			if (Drive.Length == 0) return Arg;
+			if (Arg.EndsWith(Root, StringComparison.OrdinalIgnoreCase)) Arg += "\\";
+			return ToDrive(Arg, S => S);
+		}
+
 		public static string ToDrive(string Bff, Func<string, string> Escape)
 		{
+			if (Drive.Length == 0) return Bff;
 			string From = Escape(Root);
 			foreach (char Slash in new[] { '\\', '/' })
 				Bff = Replace(Bff, From.Replace('\\', Slash) + Slash, Drive + Slash);

@@ -287,12 +287,9 @@ namespace msfastbuild
 			if (P.Steps.Count == 0)
 				return null;
 			var Writer = new BffWriter();
-			string Bff = Writer.Write(P);
 			if (O.Drive.Length > 0)
-			{
 				DriveMap.Mount(O.Drive, Output);
-				Bff = DriveMap.ToDrive(Bff, BffWriter.Escape);
-			}
+			string Bff = DriveMap.ToDrive(Writer.Write(P), BffWriter.Escape);
 			// Unchanged text keeps its time, or FASTBuild would read it again.
 			if (!File.Exists(Output) || File.ReadAllText(Output, BffWriter.Ansi) != Bff)
 				File.WriteAllText(Output, Bff, BffWriter.Ansi);

@@ -236,6 +236,7 @@ namespace msfastbuild
 		// FASTBuild takes every \" for an escaped quote, also after another backslash.
 		static string Quote(string Arg)
 		{
+			Arg = DriveMap.ToDrive(Arg);
 			if (Arg.Length > 0 && Arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return Arg;
 			if (Arg.EndsWith("\\")) Arg = Arg.TrimEnd('\\') + "/";
 			return "\"" + Arg.Replace("\"", "\\\"") + "\"";
