@@ -164,9 +164,36 @@ jobs:
             ${{ runner.temp }}\work\*.txt
             ${{ runner.temp }}\work\*.xml
 
+  # What people have set is still set after an update.
+  update:
+    needs: extension
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025-vs2026, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - name: Test in Visual Studio
+        shell: powershell
+        run: |
+          Invoke-WebRequest -UseBasicParsing https://github.com/rixnobis/msfastbuild/releases/download/v0.1.0/msfastbuild.vsix -OutFile old.vsix
+          tests\update.ps1 -Old "$pwd\old.vsix" -New "$pwd\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\work"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}\work\*.png
+            ${{ runner.temp }}\work\*.txt
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, paths, extension, vs2022-extension]
+    needs: [test, paths, extension, vs2022-extension, update]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://aka.ms/unified-settings-experience/registration/schema",
+  "categories": {
+    "msfastbuild": {
+      "title": "FASTBuild",
+      "legacyOptionCategoryMoniker": "FASTBuild"
+    },
+    "msfastbuild.general": {
+      "title": "General",
+      "legacyOptionPageId": "3f5a1c86-0d4e-4b7b-9b0e-5c1b7e2d9a64"
+    }
+  },
+  "properties": {
+    "msfastbuild.general.beforeVisualStudio": {
+      "type": "boolean",
+      "title": "Before Visual Studio builds",
+      "description": "Run FASTBuild first when Visual Studio is told to build a C++ solution or project, or to start it. Rebuild and Clean are left to Visual Studio.",
+      "default": false,
+      "order": 10,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.showWindow": {
+      "type": "boolean",
+      "title": "Show the window",
+      "description": "Open the FASTBuild window when a build starts.",
+      "default": true,
+      "order": 20,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.distribute": {
+      "type": "boolean",
+      "title": "Use other machines",
+      "description": "Let FASTBuild send work to its workers (-dist).",
+      "default": false,
+      "order": 30,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.brokeragePath": {
+      "type": "string",
+      "title": "Shared folder",
+      "description": "The folder in which FASTBuild's workers announce themselves. When empty, the environment variable FASTBUILD_BROKERAGE_PATH counts.",
+      "default": "",
+      "order": 40,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.cache": {
+      "type": "boolean",
+      "title": "Use a cache",
+      "description": "Keep compiled objects and take them from there next time (-cache). Files are then compiled with /Z7, except those with a precompiled header.",
+      "default": false,
+      "order": 50,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.cachePath": {
+      "type": "string",
+      "title": "Cache folder",
+      "description": "Where the cache is. When empty, the environment variable FASTBUILD_CACHE_PATH counts, and without that %LOCALAPPDATA%\\msfastbuild\\cache. FASTBuild never deletes anything there by itself.",
+      "default": "",
+      "order": 60,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.fBuild": {
+      "type": "string",
+      "title": "FBuild.exe",
+      "description": "Another FBuild.exe than the one that comes with the extension.",
+      "default": "",
+      "order": 70,
+      "transientScopesSupported": false
+    },
+    "msfastbuild.general.arguments": {
+      "type": "string",
+      "title": "More arguments",
+      "description": "Added to the command line of FBuild.exe, for instance -j8 or -summary.",
+      "default": "",
+      "order": 80,
+      "transientScopesSupported": false
+    }
+  }
+}

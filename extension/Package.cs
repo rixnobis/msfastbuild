@@ -25,6 +25,7 @@ namespace msfastbuild.Extension
 	[ProvideMenuResource("Menus.ctmenu", 1)]
 	[ProvideToolWindow(typeof(MonitorWindow), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.Outputwindow)]
 	[ProvideOptionPage(typeof(Options), "FASTBuild", "General", 0, 0, true)]
+	[ProvideUnifiedSettings(@"FASTBuild\General")]
 	[ProvideUIContextRule(CppSolution, "C++ solution", "Cpp", new[] { "Cpp" }, new[] { "SolutionHasProjectCapability:VisualC" })]
 	[ProvideAutoLoad(CppSolution, PackageAutoLoadFlags.BackgroundLoad)]
 	public sealed class FastBuildPackage : AsyncPackage
@@ -72,6 +73,10 @@ namespace msfastbuild.Extension
 			});
 			Add(Menu, Commands.Cancel, Runner.Cancel, C => C.Enabled = Building);
 			Add(Menu, Commands.Monitor, () => ShowMonitor(true), null);
+
+			// Now, so that Visual Studio shows them where they are from now on.
+			var Page = (Options)GetDialogPage(typeof(Options));
+			UnifiedSettings.Watch(() => JoinableTaskFactory.RunAsync(async () => { await JoinableTaskFactory.SwitchToMainThreadAsync(); Page.LoadSettingsFromStorage(); }).FileAndForget("msfastbuild/options"));
 
 			var Priority = (IVsRegisterPriorityCommandTarget)await GetServiceAsync(typeof(SVsRegisterPriorityCommandTarget));
 			if (Priority != null) Priority.RegisterPriorityCommandTarget(0, new First { Package = this }, out PriorityCookie);

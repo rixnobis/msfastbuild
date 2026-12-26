@@ -1,13 +1,65 @@
 // Options.cs - Tools > Options > FASTBuild.
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using Microsoft.VisualStudio.Settings;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Settings;
 
 namespace msfastbuild.Extension
 {
+	[Guid("3f5a1c86-0d4e-4b7b-9b0e-5c1b7e2d9a64")] // registration.json names it.
 	public sealed class Options : DialogPage
 	{
+		const string Collection = "msfastbuild", Moved = "InUnifiedSettings";
+
+		static readonly PropertyDescriptor[] Mine = TypeDescriptor.GetProperties(typeof(Options)).Cast<PropertyDescriptor>().Where(p => p.ComponentType == typeof(Options)).ToArray();
+		static string Key(PropertyDescriptor P) { return char.ToLowerInvariant(P.Name[0]) + P.Name.Substring(1); }
+
+		// Visual Studio 2026 has its own place for settings. What was set before that goes there once.
+		public override void LoadSettingsFromStorage()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			Loading = true;
+			try { Load(); }
+			finally { Loading = false; }
+		}
+
+		// Whoever sets a property of the page has it saved, all of it.
+		bool Loading;
+
+		void Load()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			base.LoadSettingsFromStorage();
+			WritableSettingsStore Store = new ShellSettingsManager(ServiceProvider.GlobalProvider).GetWritableSettingsStore(SettingsScope.UserSettings);
+			if (!Store.PropertyExists(Collection, Moved))
+			{
+				var Set = Mine.Where(p => p.ShouldSerializeValue(this)).ToDictionary(Key, p => p.GetValue(this));
+				object Any;
+				if (!UnifiedSettings.Read(Key(Mine[0]), Mine[0].PropertyType, out Any)) return;
+				if (Set.Count > 0 && !UnifiedSettings.Write(Set, "The options of FASTBuild from before")) return;
+				Store.CreateCollection(Collection);
+				Store.SetBoolean(Collection, Moved, true);
+			}
+			foreach (PropertyDescriptor P in Mine)
+			{
+				object Value;
+				if (UnifiedSettings.Read(Key(P), P.PropertyType, out Value)) P.SetValue(this, Value);
+			}
+		}
+
+		public override void SaveSettingsToStorage()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			if (Loading) return;
+			base.SaveSettingsToStorage();
+			UnifiedSettings.Write(Mine.ToDictionary(Key, p => p.GetValue(this)), "The options of FASTBuild");
+		}
+
 		[Category("Building"), DisplayName("Before Visual Studio builds"), DefaultValue(false),
 		Description("Run FASTBuild first when Visual Studio is told to build a C++ solution or project, or to start it. Rebuild and Clean are left to Visual Studio.")]
 		public bool BeforeVisualStudio { get; set; }
