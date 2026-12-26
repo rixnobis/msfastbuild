@@ -200,6 +200,19 @@ namespace msfastbuild.Extension
 		}
 	}
 
+	// What msfastbuild says about a machine on which nothing compiles.
+	public static class BrokenMachine
+	{
+		static readonly Regex Form = new Regex(@"^Machine (\S+) (failed|was right|was left out)\b");
+
+		// The text for the window: null when the line is about something else, and empty when the machine is not to blame.
+		public static string Parse(string Line)
+		{
+			Match M = Form.Match(Line);
+			return !M.Success ? null : M.Groups[2].Value == "was right" ? "" : M.Groups[2].Value == "failed" ? Line : null;
+		}
+	}
+
 	// An error or a warning in the form the compiler, the linker and MSBuild print them.
 	public sealed class Diagnostic
 	{

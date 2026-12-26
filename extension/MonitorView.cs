@@ -18,6 +18,7 @@ namespace msfastbuild.Extension
 		readonly Button AllButton = new Button { Content = "Show all", MinWidth = 70, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Fit the whole build into the window. Ctrl+wheel zooms, Shift+wheel and dragging move." };
 		public string FileName = BuildLog.DefaultFile;
 		readonly TextBlock Status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+		readonly TextBlock NoticeText = new TextBlock { Margin = new Thickness(6, 0, 6, 4), TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.Bold, Visibility = Visibility.Collapsed };
 		readonly ProgressBar Bar = new ProgressBar { Height = 3, Maximum = 100, BorderThickness = new Thickness(0) };
 		readonly TextBox Details = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0, 1, 0, 0), MaxHeight = 220, Visibility = Visibility.Collapsed, Padding = new Thickness(6) };
 		readonly DispatcherTimer Clock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -25,7 +26,7 @@ namespace msfastbuild.Extension
 
 		public MonitorView()
 		{
-			foreach (GridLength H in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
+			foreach (GridLength H in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
 				RowDefinitions.Add(new RowDefinition { Height = H });
 			ColumnDefinitions.Add(new ColumnDefinition());
 			ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -40,10 +41,11 @@ namespace msfastbuild.Extension
 
 			Put(Top, 0, 0, 2);
 			Put(Bar, 1, 0, 2);
-			Put(Timeline, 2, 0, 1);
-			Put(Timeline.Down, 2, 1, 1);
-			Put(Timeline.Across, 3, 0, 1);
-			Put(Details, 4, 0, 2);
+			Put(NoticeText, 2, 0, 2);
+			Put(Timeline, 3, 0, 1);
+			Put(Timeline.Down, 3, 1, 1);
+			Put(Timeline.Across, 4, 0, 1);
+			Put(Details, 5, 0, 2);
 
 			Timeline.ChosenChanged += ShowDetails;
 			Clock.Tick += (S, E) => Refresh();
@@ -56,6 +58,13 @@ namespace msfastbuild.Extension
 			SetColumn(What, Column);
 			SetColumnSpan(What, Columns);
 			Children.Add(What);
+		}
+
+		// Something about the build that is not in FBuild's log.
+		public string Notice
+		{
+			get { return NoticeText.Text; }
+			set { NoticeText.Text = value; NoticeText.Visibility = value.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
 		}
 
 		static UIElement Legend()

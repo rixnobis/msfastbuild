@@ -28,8 +28,26 @@ static class Program
 		Logs();
 		Errors();
 		Arguments();
+		Machines();
 		Console.WriteLine(Failed == 0 ? "all passed" : Failed + " failed");
 		return Failed == 0 ? 0 : 1;
+	}
+
+	static void Machines()
+	{
+		Func<string, int, int, System.Collections.Generic.IEnumerable<string>> Jobs = (Name, Good, Bad) =>
+			Enumerable.Range(0, Good).Select(i => "1 FINISH_JOB SUCCESS " + Name + " \"C:\\g" + Name + i + ".obj\" \"\"").Concat(
+			Enumerable.Range(0, Bad).Select(i => "1 FINISH_JOB ERROR " + Name + " \"C:\\b" + Name + i + ".obj\" \"PROBLEM: x\fc:\\tmp\\a.cc: fatal error C1902: Program database manager mismatch\f\""));
+		Func<System.Collections.Generic.IEnumerable<string>[], string> Broken = L => string.Join(" ", msfastbuild.Machine.Broken(msfastbuild.Machine.Read(L.SelectMany(l => l))).Select(m => m.Name));
+		Check("one machine fails everything", Broken(new[] { Jobs("local", 300, 0), Jobs("10.0.0.2", 135, 0), Jobs("10.0.0.3", 0, 851) }), "10.0.0.3");
+		Check("two machines do", Broken(new[] { Jobs("local", 300, 0), Jobs("10.0.0.2", 0, 400), Jobs("10.0.0.3", 0, 400) }), "10.0.0.2 10.0.0.3");
+		Check("one fails a part", Broken(new[] { Jobs("local", 300, 2), Jobs("10.0.0.3", 60, 40) }), "10.0.0.3");
+		Check("a mistake in a header", Broken(new[] { Jobs("local", 20, 80), Jobs("10.0.0.2", 20, 90), Jobs("10.0.0.3", 5, 70) }), "");
+		Check("a mistake everywhere, and little was done here", Broken(new[] { Jobs("local", 1, 1), Jobs("10.0.0.3", 0, 23) }), "");
+		Check("a mistake in one file", Broken(new[] { Jobs("local", 20, 0), Jobs("10.0.0.3", 20, 1) }), "");
+		Check("this machine is never left out", Broken(new[] { Jobs("local", 0, 20), Jobs("10.0.0.3", 20, 0) }), "");
+		Check("what it said", msfastbuild.Machine.Read(Jobs("10.0.0.3", 0, 1)).Single().Said, "fatal error C1902: Program database manager mismatch");
+		Check("in the window", BrokenMachine.Parse("Machine 10.0.0.3 failed 5 of its 5 jobs") + "|" + BrokenMachine.Parse("Machine 10.0.0.3 was right: they fail elsewhere too.") + "|" + (BrokenMachine.Parse("main.cc") == null), "Machine 10.0.0.3 failed 5 of its 5 jobs||True");
 	}
 
 	static void Logs()

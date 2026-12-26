@@ -10,7 +10,7 @@
     <AssemblyName>extensiontest</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\MonitorLog.cs;..\BuildRunner.cs;..\Timeline.cs;..\MonitorView.cs" />
+    <Compile Include="..\MonitorLog.cs;..\BuildRunner.cs;..\Timeline.cs;..\MonitorView.cs;..\..\msfastbuild\Machines.cs" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 </Project>

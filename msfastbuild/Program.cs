@@ -300,13 +300,23 @@ namespace msfastbuild
 			if (Nodes.Count == 0)
 				return null;
 			// An error stops nothing: MSBuild builds what is missing and reports what is really wrong.
-			var Info = new ProcessStartInfo(O.FBPath, "-config \"" + Output + "\" -nostoponerror " + O.FBArgs + " " + string.Join(" ", Nodes));
-			Info.UseShellExecute = false;
-			Info.WorkingDirectory = Path.GetDirectoryName(Output);
-			try
+			Action<string, string> Run = (Args, Workers) =>
 			{
+				var Info = new ProcessStartInfo(O.FBPath, "-config \"" + Output + "\" -nostoponerror " + Args + " " + string.Join(" ", Nodes));
+				Info.UseShellExecute = false;
+				Info.WorkingDirectory = Path.GetDirectoryName(Output);
+				if (Workers != null) Info.EnvironmentVariables["FASTBUILD_WORKERS"] = Workers;
 				// Names of included files can have accents when nothing in the .bff has.
 				Host.Run(Info, BffWriter.Ansi, Bff.Any(c => c > 127) ? Console.WriteLine : (Action<string>)null);
+			};
+			try
+			{
+				var Dist = new Regex(@"(?<!\S)-dist(?!\S)");
+				bool Others = Dist.IsMatch(O.FBArgs);
+				DateTime Start = DateTime.UtcNow;
+				string Arguments = Others && !Regex.IsMatch(O.FBArgs, @"(?<!\S)-monitor(?!\S)") ? O.FBArgs + " -monitor" : O.FBArgs;
+				Run(Arguments, null);
+				if (Others && !Host.Cancelled) BuildWithout(Machine.ReadLog(Start), Arguments, Dist, Run);
 			}
 			catch (System.ComponentModel.Win32Exception E)
 			{
@@ -314,6 +324,22 @@ namespace msfastbuild
 				return null;
 			}
 			return Host.Cancelled ? null : Track.WriteManifest(P, O.FBPath, Output);
+		}
+
+		// What only failed on a broken machine is built again without it.
+		static void BuildWithout(List<Machine> All, string Arguments, Regex Dist, Action<string, string> Run)
+		{
+			List<Machine> Broken = Machine.Broken(All);
+			if (Broken.Count == 0) return;
+			foreach (Machine M in Broken)
+				Console.WriteLine("Machine " + M.Name + " failed " + M.Failed.Count + " of its " + M.Jobs + " jobs, the first with: " + M.Said + ". They are built again without it.");
+			string[] Good = All.Except(Broken).Where(m => m.Name != Machine.Local && m.Jobs > m.Failed.Count).Select(m => m.Name).ToArray();
+			DateTime Start = DateTime.UtcNow;
+			Run(Good.Length > 0 ? Arguments : Dist.Replace(Arguments, ""), string.Join(";", Good));
+			if (Host.Cancelled) return;
+			var Again = new HashSet<string>(Machine.ReadLog(Start).SelectMany(m => m.Failed), StringComparer.OrdinalIgnoreCase);
+			foreach (Machine M in Broken)
+				Console.WriteLine("Machine " + M.Name + (M.Failed.Count(Again.Contains) * 2 > M.Failed.Count ? " was right: they fail elsewhere too." : " was left out. Please look at its compiler."));
 		}
 
 		static string RunNinja(Options O, Plan P, string Output, bool Some, Func<Step, bool> Wanted)

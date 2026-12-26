@@ -76,6 +76,7 @@ public static class Ide {
         D.Windows.Item("{3AE79031-E1BC-11D0-8F78-00A0C9110057}").Activate();
         D.ToolWindows.SolutionExplorer.GetItem(Path).Select(EnvDTE.vsUISelectionType.vsUISelectionTypeSelect);
     }
+    public static object Get(object Dte, string Name) { return ((DTE2)Dte).get_Properties("FASTBuild", "General").Item(Name).Value; }
     public static void Option(object Dte, string Name, object Value) { ((DTE2)Dte).get_Properties("FASTBuild", "General").Item(Name).Value = Value; }
     public static string Configure(object Dte, string Name, string Platform) {
         foreach (SolutionConfiguration2 C in ((DTE2)Dte).Solution.SolutionBuild.SolutionConfigurations)

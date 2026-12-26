@@ -127,9 +127,21 @@ namespace msfastbuild.Extension
 			W.View.CancelButton.Click -= CancelClicked;
 			W.View.CancelButton.Click += CancelClicked;
 			W.View.CancelButton.IsEnabled = Building;
+			W.View.Notice = Told;
 			var Frame = (IVsWindowFrame)W.Frame;
 			ErrorHandler.ThrowOnFailure(Activate ? Frame.Show() : Frame.ShowNoActivate());
 			return W;
+		}
+
+		string Told = "";
+
+		// One line over the timeline. Null starts over.
+		void Tell(string Text)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			Told = string.IsNullOrEmpty(Text) ? "" : Told.Length > 0 ? Told + "\n" + Text : Text;
+			var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
+			if (W != null) W.View.Notice = Told;
 		}
 
 		void CancelClicked(object Sender, EventArgs E)
@@ -178,6 +190,7 @@ namespace msfastbuild.Extension
 				var Set = (Options)GetDialogPage(typeof(Options));
 				if (Dte.Commands.Item("File.SaveAll").IsAvailable) Dte.ExecuteCommand("File.SaveAll");
 				if (Set.ShowWindow) ShowMonitor(false);
+				Tell(null);
 
 				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
 				var R = new BuildRequest { Solution = Dte.Solution.FullName, Project = Project, Configuration = Config.Name, Platform = Config.PlatformName, VisualStudio = InstallDirectory() };
@@ -189,6 +202,13 @@ namespace msfastbuild.Extension
 				int Code = await Runner.RunAsync(Path.Combine(ToolDirectory, "msfastbuild.exe"), R, Line =>
 				{
 					Print(Line);
+					string Broken = BrokenMachine.Parse(Line);
+					if (Broken != null)
+					{
+						// What it said about the code is not true, or is said again.
+						lock (Found) foreach (string Key in Found.Where(f => f.Value.IsError).Select(f => f.Key).ToList()) Found.Remove(Key);
+						JoinableTaskFactory.RunAsync(async () => { await JoinableTaskFactory.SwitchToMainThreadAsync(); Tell(Broken); }).FileAndForget("msfastbuild/machine");
+					}
 					Diagnostic D = Diagnostic.Parse(Line);
 					if (D != null) lock (Found) if (!Found.ContainsKey(D.Key) || Found[D.Key].Project.Length == 0) Found[D.Key] = D;
 				});

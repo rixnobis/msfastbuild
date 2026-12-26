@@ -81,12 +81,18 @@ jobs:
       - name: Test unusual names
         shell: pwsh
         run: tests\paths.ps1 -Tool "$pwd\msfastbuild\bin\Release\net48\msfastbuild.exe" -FBuild "$env:RUNNER_TEMP\fastbuild\FBuild.exe" -Work "$env:RUNNER_TEMP\w"
+      - name: Test a machine on which nothing compiles
+        if: always()
+        shell: pwsh
+        run: tests\worker.ps1 -Tool "$pwd\msfastbuild\bin\Release\net48\msfastbuild.exe" -FBuild "$env:RUNNER_TEMP\fastbuild\FBuild.exe" -Work "$env:RUNNER_TEMP\other"
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: logs-paths
-          path: ${{ runner.temp }}\w\logs
+          path: |
+            ${{ runner.temp }}\w\logs
+            ${{ runner.temp }}\other\*.log
 
   extension:
     runs-on: windows-2025-vs2026
