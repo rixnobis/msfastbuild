@@ -8,7 +8,7 @@
     <License>license.txt</License>
     <Icon>icon.png</Icon>
     <PreviewImage>icon.png</PreviewImage>
-    <Tags>FASTBuild, C++, build, distributed build, compile cache</Tags>
+    <Tags>FASTBuild; C++; build; distributed build; compile cache</Tags>
     <Preview>true</Preview>
   </Metadata>
   <Installation>
