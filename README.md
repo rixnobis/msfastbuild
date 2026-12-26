@@ -30,7 +30,7 @@ With a name that ends in `.ninja`, `-o MySolution-release.ninja` writes the same
 
 ## In Visual Studio
 
-There is an [extension](extension/README.md) that adds the build to Visual Studio's Build menu, brings FASTBuild along and shows the jobs while they run. It isn't on the marketplace yet. Each run of the [tests](https://github.com/rixnobis/msfastbuild/actions/workflows/build.yml) on GitHub has a current `msfastbuild.vsix` among its artifacts, and `dotnet build -c Release msfastbuild` followed by `MSBuild extension\extension.csproj /restore /p:Configuration=Release /p:FBuildDir=DIRECTORY_OF_FBUILD` makes one.
+There is an [extension](https://marketplace.visualstudio.com/items?itemName=Grumpycoders.msfastbuild) on the marketplace, as a preview, that adds the build to Visual Studio's Build menu, brings FASTBuild along and shows the jobs while they run. [Its own page](extension/README.md) says more. Each run of the [tests](https://github.com/rixnobis/msfastbuild/actions/workflows/build.yml) on GitHub has a current `msfastbuild.vsix` among its artifacts, and `dotnet build -c Release msfastbuild` followed by `MSBuild extension\extension.csproj /restore /p:Configuration=Release /p:FBuildDir=DIRECTORY_OF_FBUILD` makes one.
 
 Without it, add one entry under Tools > External Tools for each configuration you build:
 
