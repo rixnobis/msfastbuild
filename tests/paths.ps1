@@ -117,6 +117,22 @@ EndGlobal
         Check 'nothing left for Visual Studio' (VisualStudio 'devenv2' $solution) 'rc=0'
     }
 }
+# The same sources in two folders share a cache under a drive letter. The space puts quotes around options.
+if ('drive letter' -like $Only) {
+    '== drive letter'
+    $env:FASTBUILD_CACHE_PATH = "$Work\cache"
+    if (Test-Path $env:FASTBUILD_CACHE_PATH) { Remove-Item $env:FASTBUILD_CACHE_PATH -Recurse -Force }
+    foreach ($dir in 'one', 'the other') {
+        Fresh "$Work\drive\$dir"
+        $null = mkdir .git
+        Set-Content Directory.Build.targets '<Project><ItemDefinitionGroup><ClCompile><AdditionalIncludeDirectories>$(SolutionDir);$(SolutionDir)more;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile></ItemDefinitionGroup></Project>'
+        Check "in '$dir'" (Written 'drive' { & $Tool -s small.sln -c Release -f x64 -b $FBuild -z -d R '-a-cache -summary' }) $first
+        Check 'from the cache' ((Lines '^ - Hits') -replace '^ - Hits\s+: (\d+) .*', '$1') $(if ($dir -eq 'one') { 0 } else { 4 })
+        Check 'the program runs' (& .\x64\Release\app.exe) 7
+        Check 'nothing left for Visual Studio' (VisualStudio 'devenv' 'small.sln') 'rc=0'
+        subst R: /d
+    }
+}
 Set-Location $PSScriptRoot
 if ($script:failed) { "$script:failed failed"; exit 1 }
 'all passed'
