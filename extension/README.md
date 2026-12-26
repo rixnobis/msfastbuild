@@ -4,7 +4,7 @@ Builds C++ solutions with [FASTBuild](https://fastbuild.org), without changing t
 
 FASTBuild comes with the extension. Nothing else has to be installed or set up.
 
-![The FASTBuild window during a build of PCSX-Redux](images/window.png)
+![The FASTBuild window after a build of PCSX-Redux](images/window.png)
 
 ## Commands
 
