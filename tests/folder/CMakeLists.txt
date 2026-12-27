@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(folder CXX)
+add_library(part STATIC part.cc)
+add_executable(app main.cc)
+target_link_libraries(app PRIVATE part)

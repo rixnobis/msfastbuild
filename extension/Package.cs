@@ -106,6 +106,38 @@ namespace msfastbuild.Extension
 			return !Building && Dte.Solution.IsOpen && Dte.Solution.SolutionBuild.BuildState != vsBuildState.vsBuildStateInProgress && Dte.Debugger.CurrentMode == dbgDebugMode.dbgDesignMode;
 		}
 
+		// The folder, when Visual Studio has one open and no solution.
+		string OpenFolder()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			var Solution = (IVsSolution)GetService(typeof(SVsSolution));
+			object Is;
+			if (ErrorHandler.Failed(Solution.GetProperty((int)__VSPROPID7.VSPROPID_IsInOpenFolderMode, out Is)) || !(Is is bool) || !(bool)Is) return null;
+			string Folder, File_, Options_;
+			return ErrorHandler.Succeeded(Solution.GetSolutionInfo(out Folder, out File_, out Options_)) && Folder != null ? Folder : "";
+		}
+
+		// FASTBuild builds solutions. CMake makes one from what is in such a folder.
+		void TellAboutFolder(string Folder)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			OpenPane();
+			// Neither a backslash before a quote nor one at the end of C:\.
+			Folder = Folder.Replace('\\', '/').TrimEnd('/') + "/";
+			if (Folder.Length > 1 && File.Exists(Folder + "CMakeLists.txt"))
+			{
+				string Version = Dte.Version.Split('.')[0];
+				string Generator = Version == "17" ? " -G \"Visual Studio 17 2022\"" : Version == "18" ? " -G \"Visual Studio 18 2026\"" : "";
+				Print("FASTBuild needs a solution, and this is a folder. CMake can make one from it. Type this in View > Terminal:");
+				Print("");
+				Print("    cmake -S \"" + Folder + "\" -B \"" + Folder + "build-vs\"" + Generator);
+				Print("");
+				Print("Then open the solution in build-vs and build there.");
+			}
+			else Print("FASTBuild needs a solution, and this is a folder. Open a solution (.sln or .slnx) and build again.");
+			Dte.ToolWindows.OutputWindow.Parent.Activate();
+		}
+
 		static bool IsCpp(Project P)
 		{
 			ThreadHelper.ThrowIfNotOnUIThread();
@@ -184,6 +216,8 @@ namespace msfastbuild.Extension
 		{
 			await JoinableTaskFactory.SwitchToMainThreadAsync();
 			if (!CanBuild()) return;
+			string Folder = OpenFolder();
+			if (Folder != null) { TellAboutFolder(Folder); return; }
 			bool Pass = true;
 			var Found = new Dictionary<string, Diagnostic>();
 			Building = true;
@@ -198,6 +232,7 @@ namespace msfastbuild.Extension
 				Tell(null);
 
 				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
+				if (Config == null) throw new InvalidOperationException("the solution has no configuration to build.");
 				var R = new BuildRequest { Solution = Dte.Solution.FullName, Project = Project, Configuration = Config.Name, Platform = Config.PlatformName, VisualStudio = InstallDirectory() };
 				string Where = R.Solution + "|" + R.Configuration + "|" + R.Platform;
 				Set.Apply(R, Path.Combine(ToolDirectory, "FBuild.exe"));
@@ -330,7 +365,7 @@ namespace msfastbuild.Extension
 			bool Back = PassOn.Equals(This);
 			PassOn = null;
 			if (Back || !((Options)GetDialogPage(typeof(Options))).BeforeVisualStudio) return NotMine;
-			if (!CanBuild()) return NotMine;
+			if (!CanBuild() || OpenFolder() != null) return NotMine;
 
 			string Project = "";
 			if (One)

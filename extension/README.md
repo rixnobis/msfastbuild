@@ -17,6 +17,10 @@ The Build menu gets:
 
 With **Before Visual Studio builds** in Tools > Options > FASTBuild, Visual Studio's own Build commands and F5 run FASTBuild first. It is off at the start.
 
+## CMake
+
+FASTBuild needs a solution. When a CMake project is open as a folder, **Build Solution with FASTBuild** shows the command that makes a solution from it.
+
 ## The window
 
 It shows each job while it runs, one row for each core, with the other machines below. Click a job to see where it ran, how long it took and what the compiler printed. The wheel scrolls, Ctrl+wheel zooms, Shift+wheel and dragging move along the time.

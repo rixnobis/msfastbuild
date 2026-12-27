@@ -128,6 +128,9 @@ jobs:
         # Windows PowerShell can get at the automation object of a running program.
         shell: powershell
         run: tests\extension.ps1 -Vsix "$pwd\extension\bin\Release\net48\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\work"
+      - name: Test a CMake project opened as a folder
+        shell: powershell
+        run: tests\folder.ps1 -Vsix "$pwd\extension\bin\Release\net48\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\work"
       - name: Draw the window
         if: always()
         shell: pwsh
@@ -155,6 +158,9 @@ jobs:
       - name: Test in Visual Studio
         shell: powershell
         run: tests\extension.ps1 -Vsix "$pwd\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\work"
+      - name: Test a CMake project opened as a folder
+        shell: powershell
+        run: tests\folder.ps1 -Vsix "$pwd\msfastbuild.vsix" -Work "$env:RUNNER_TEMP\work"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

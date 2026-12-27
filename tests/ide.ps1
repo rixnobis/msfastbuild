@@ -61,6 +61,11 @@ public static class Ide {
             if (P.Name == Name) return P.TextDocument.StartPoint.CreateEditPoint().GetText(P.TextDocument.EndPoint);
         return "";
     }
+    public static string Panes(object Dte) {
+        var Names = new List<string>();
+        foreach (EnvDTE.OutputWindowPane P in ((DTE2)Dte).ToolWindows.OutputWindow.OutputWindowPanes) Names.Add(P.Name);
+        return string.Join(", ", Names);
+    }
     public static void Clear(object Dte) {
         foreach (EnvDTE.OutputWindowPane P in ((DTE2)Dte).ToolWindows.OutputWindow.OutputWindowPanes)
             if (P.Name == "Build" || P.Name == "FASTBuild") P.Clear();
@@ -96,7 +101,8 @@ public static class Ide {
     public static void Open(object Dte, int Number) { ((DTE2)Dte).ToolWindows.ErrorList.ErrorItems.Item(Number).Navigate(); }
 }
 '@
-function Pane($name) { T { [Ide]::Pane($dte, $name) } }
+# It fails when the text grows while it is read.
+function Pane($name) { for ($k = 0; ; $k++) { try { return T { [Ide]::Pane($dte, $name) } } catch { if ($k -gt 40 -or "$_" -notmatch '80004005') { throw }; Start-Sleep -Milliseconds 250 } } }
 function Clear-Panes { T { [Ide]::Clear($dte) } }
 function Run($command) { T { $dte.ExecuteCommand($command) } }
 # How our build ended, once Visual Studio's own is over too. With a picture every so many seconds, when asked for.
@@ -122,12 +128,13 @@ function Answer($names) {
         }
     }
 }
-function Start-VisualStudio($solution) {
+# A folder has no configuration to wait for.
+function Start-VisualStudio($solution, [switch]$folder) {
     $script:devenv = Start-Process "$vs\Common7\IDE\devenv.exe" "`"$solution`" /nosplash /log `"$Work\ActivityLog-$([IO.Path]::GetFileNameWithoutExtension($solution)).xml`"" -PassThru
     $script:dte = $null
     for ($k = 0; $k -lt 120 -and -not $script:dte; $k++) { Start-Sleep 1; Answer 'Skip and add accounts later.', 'Skip this for now.', 'Start Visual Studio'; try { $script:dte = [Runtime.InteropServices.Marshal]::GetActiveObject("VisualStudio.DTE.$version.0") } catch { } }
     if (-not $script:dte) { Picture 'no-automation'; throw 'Visual Studio gives no automation object' }
-    if (-not (Until 180 { $dte.Solution.IsOpen -and $dte.Solution.SolutionBuild.ActiveConfiguration })) { Picture 'no-solution'; throw 'the solution does not open' }
+    if (-not (Until 180 { $dte.Solution.IsOpen -and ($folder -or $dte.Solution.SolutionBuild.ActiveConfiguration) })) { Picture 'no-solution'; throw 'the solution does not open' }
     $large = Until 60 { [Ide]::Maximize($dte) }
     if (-not $large) { '      no main window after a minute' }
 }
@@ -135,7 +142,7 @@ function Stop-VisualStudio {
     try { T { $dte.Quit() } } catch { }
     if (-not $devenv.WaitForExit(30000)) { $devenv.Kill() }
 }
-function HasCommand { Until 600 { try { $dte.Commands.Item('FASTBuild.BuildSolution').IsAvailable } catch { $false } } }
+function HasCommand($seconds = 600) { Until $seconds { try { $dte.Commands.Item('FASTBuild.BuildSolution').IsAvailable } catch { $false } } }
 
 function Install-Extension {
     "== installing"
