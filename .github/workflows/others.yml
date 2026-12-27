@@ -37,6 +37,7 @@ jobs:
           - { name: llama, repo: ggml-org/llama.cpp, solution: build/*.sln*, cmake: -A x64 }
           - { name: clangcl, repo: libsdl-org/SDL, solution: build/*.sln*, cmake: -A x64 -T ClangCL -DSDL_TESTS=ON }
           - { name: dolphin, repo: dolphin-emu/dolphin, solution: build/*.sln*, cmake: -A x64 }
+          - { name: splashedit, repo: psxsplash/splashedit-ng, solution: build/*.sln*, cmake: -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON -DCMAKE_DISABLE_FIND_PACKAGE_Freetype=ON }
           - { name: translucenttb, repo: TranslucentTB/TranslucentTB, solution: TranslucentTB.slnx }
           - { name: cataclysm, repo: CleverRaven/Cataclysm-DDA, solution: msvc-full-features/Cataclysm-vcpkg-static.sln }
           - { name: kactus, repo: kactus2/kactus2dev, solution: Kactus2_Solution_vs2022.sln, qt: 6.2.4 }
