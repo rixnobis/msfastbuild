@@ -1,5 +1,5 @@
 // extensiontest: tests the log reader and the parser for errors, then
-// extensiontest picture LOG PNG draws the window with a log.
+// extensiontest picture LOG PNG [TEXT] draws the window with a log, and with what it says about other machines.
 using System;
 using System.IO;
 using System.Linq;
@@ -24,11 +24,12 @@ static class Program
 	[STAThread]
 	static int Main(string[] Args)
 	{
-		if (Args.Length == 3 && Args[0] == "picture") return Picture(Args[1], Args[2]);
+		if (Args.Length >= 3 && Args[0] == "picture") return Picture(Args[1], Args[2], Args.Length > 3 ? Args[3] : "");
 		Logs();
 		Errors();
 		Arguments();
 		Machines();
+		HelperTests.Run(Check);
 		Console.WriteLine(Failed == 0 ? "all passed" : Failed + " failed");
 		return Failed == 0 ? 0 : 1;
 	}
@@ -108,9 +109,9 @@ static class Program
 		Check("arguments", R.Arguments("E"), @"-s ""C:\a b\My App.sln"" -c ""Release MT"" -f x64 -o ""C:\a b\.vs\msfastbuild\My_App-Release_MT-x64\build.bff"" -b C:\f\FBuild.exe --host E -v ""C:\VS 18"" ""-a-monitor -noprogress -dist""");
 	}
 
-	static int Picture(string Log, string Png)
+	static int Picture(string Log, string Png, string Alone)
 	{
-		var V = new MonitorView { FileName = Log, Background = Brushes.White };
+		var V = new MonitorView { FileName = Log, Background = Brushes.White, Alone = Alone };
 		TextElementColor(V);
 		V.Refresh();
 		var S = new Size(1400, 700);

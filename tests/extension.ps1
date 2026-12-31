@@ -66,6 +66,22 @@ try {
     }
     T { [Ide]::Option($dte, 'Cache', $false) }
 
+    "== other machines, and none is there"
+    $null = New-Item -ItemType Directory "$Work\share\main\22.windows" -Force
+    # Set aside for documentation, so nobody has it.
+    Set-Content "$Work\share\main\22.windows\192.0.2.1" "Version: v1.15`nHost Name: gone"
+    T { [Ide]::Option($dte, 'Distribute', $true) }; T { [Ide]::Option($dte, 'BrokeragePath', "$Work\share") }
+    Edit other.cc '// alone'
+    Clear-Panes; Run 'FASTBuild.BuildSolution'; Finish
+    Check 'it builds' $result 'FASTBuild is done'
+    $want = "No other machine helps: gone (192.0.2.1) doesn't answer. Listed in $Work\share."
+    Check 'the window says so' (Written 'No other machine helps') $want
+    Picture '4-alone'
+    Check 'and the output' ((Pane 'FASTBuild').Contains($want)) $true
+    T { [Ide]::Option($dte, 'Distribute', $false) }; T { [Ide]::Option($dte, 'BrokeragePath', '') }
+    Clear-Panes; Run 'FASTBuild.BuildSolution'; Finish
+    Check 'not when no other machine is wanted' (Written 'No other machine helps') ''
+
     "== FASTBuild before Visual Studio's own commands"
     T { [Ide]::Option($dte, 'BeforeVisualStudio', $true) }
     Edit other.cc '// edited'

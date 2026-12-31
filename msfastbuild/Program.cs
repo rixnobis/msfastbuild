@@ -13,6 +13,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 using CommandLine;
 using CommandLine.Text;
@@ -93,6 +94,7 @@ namespace msfastbuild
 	public static class Program
 	{
 		static string VisualStudio = "";
+		static readonly Regex Dist = new Regex(@"(?<!\S)-dist(?!\S)");
 
 		static int Main(string[] Args)
 		{
@@ -194,6 +196,8 @@ namespace msfastbuild
 				return 1;
 			}
 
+			// Asked while MSBuild works, so it costs no time.
+			Task Asking = O.GenerateOnly || !Dist.IsMatch(O.FBArgs) || Output.EndsWith(".ninja", StringComparison.OrdinalIgnoreCase) ? null : Helpers.Start(O.FBPath, Console.WriteLine);
 			var Times = new List<string>();
 			var Clock = Stopwatch.StartNew();
 			Action<string> Took = What => { Times.Add(What + " " + Clock.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s"); Clock.Restart(); };
@@ -266,6 +270,7 @@ namespace msfastbuild
 			bool Good = M.Build(Manifest);
 			if (Good && One == null) Record.SaveOutputs(Calls, P);
 			Took("MSBuild");
+			if (Asking != null) Asking.Wait(10000);
 			Console.WriteLine("Time: " + string.Join(", ", Times));
 			return Good ? 0 : 1;
 		}
@@ -311,12 +316,11 @@ namespace msfastbuild
 			};
 			try
 			{
-				var Dist = new Regex(@"(?<!\S)-dist(?!\S)");
 				bool Others = Dist.IsMatch(O.FBArgs);
 				DateTime Start = DateTime.UtcNow;
 				string Arguments = Others && !Regex.IsMatch(O.FBArgs, @"(?<!\S)-monitor(?!\S)") ? O.FBArgs + " -monitor" : O.FBArgs;
 				Run(Arguments, null);
-				if (Others && !Host.Cancelled) BuildWithout(Machine.ReadLog(Start), Arguments, Dist, Run);
+				if (Others && !Host.Cancelled) BuildWithout(Machine.ReadLog(Start), Arguments, Run);
 			}
 			catch (System.ComponentModel.Win32Exception E)
 			{
@@ -327,7 +331,7 @@ namespace msfastbuild
 		}
 
 		// What only failed on a broken machine is built again without it.
-		static void BuildWithout(List<Machine> All, string Arguments, Regex Dist, Action<string, string> Run)
+		static void BuildWithout(List<Machine> All, string Arguments, Action<string, string> Run)
 		{
 			List<Machine> Broken = Machine.Broken(All);
 			if (Broken.Count == 0) return;

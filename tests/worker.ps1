@@ -30,6 +30,7 @@ try {
     Check 'it builds' (Build 'good') 0
     Check 'the other machine had most of it' ((Lines '<REMOTE: 127\.0\.0\.1>').Count -gt 12) $true
     Check 'nothing is said about it' (Lines '^Machine ') ''
+    Check 'it is named' (Lines '^Other machines: |^No other machine') 'Other machines: 127.0.0.1.'
     Check 'the program runs' (& .\x64\Release\slow.exe) 24
 
     "== a mistake in every file"
@@ -50,7 +51,22 @@ try {
     Check 'nothing is left to MSBuild' (Lines '^MSBuild builds alone|^Left to MSBuild|^\s+building ') ''
     Check 'the program runs' (& .\x64\Release\slow.exe) 24
     $dll | ForEach-Object { icacls $_.FullName /remove:d '*S-1-1-0' | Out-Null }
-} finally { Stop-Process $worker -Force; Remove-Item Env:FASTBUILD_WORKERS }
+
+    "== one that is there and one that isn't"
+    # Set aside for documentation, so nobody has it.
+    $env:FASTBUILD_WORKERS = '192.0.2.1;127.0.0.1'
+    Check 'it builds' (Build 'one') 0
+    Check 'both are named' (Lines '^Other machines: |^No other machine') "Other machines: 127.0.0.1. Not there: 192.0.2.1 doesn't answer. Listed in the environment variable FASTBUILD_WORKERS."
+
+    "== nobody is there"
+    Stop-Process $worker -Force; $worker.WaitForExit()
+    Check 'it builds' (Build 'nobody') 0
+    Check 'both are named' (Lines '^Other machines: |^No other machine') "No other machine helps: 192.0.2.1 doesn't answer, 127.0.0.1 is on, but FASTBuild's worker isn't running there or refuses this machine. Listed in the environment variable FASTBUILD_WORKERS."
+    Check 'the program runs' (& .\x64\Release\slow.exe) 24
+    Remove-Item Env:FASTBUILD_WORKERS
+    Check 'it builds' (Build 'nothing') 0
+    Check 'nothing is set up' (Lines '^Other machines: |^No other machine') 'No other machine helps: no shared folder is set, and the environment variable FASTBUILD_WORKERS names none.'
+} finally { Stop-Process $worker -Force -ErrorAction Ignore; Remove-Item Env:FASTBUILD_WORKERS -ErrorAction Ignore }
 Set-Location $PSScriptRoot
 if ($script:failed) { Get-ChildItem "$Work\*.log" | ForEach-Object { "---- $($_.Name)"; Get-Content $_ -Tail 120 }; "$script:failed failed"; exit 1 }
 'all passed'

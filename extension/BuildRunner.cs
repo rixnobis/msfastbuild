@@ -213,6 +213,15 @@ namespace msfastbuild.Extension
 		}
 	}
 
+	// What msfastbuild says when it asked for other machines and none is there.
+	public static class NoMachine
+	{
+		public static string Parse(string Line)
+		{
+			return Line.StartsWith("No other machine helps: ", StringComparison.Ordinal) ? Line : null;
+		}
+	}
+
 	// An error or a warning in the form the compiler, the linker and MSBuild print them.
 	public sealed class Diagnostic
 	{

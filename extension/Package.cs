@@ -165,12 +165,13 @@ namespace msfastbuild.Extension
 			W.View.CancelButton.Click += CancelClicked;
 			W.View.CancelButton.IsEnabled = Building;
 			W.View.Notice = Told;
+			W.View.Alone = Alone;
 			var Frame = (IVsWindowFrame)W.Frame;
 			ErrorHandler.ThrowOnFailure(Activate ? Frame.Show() : Frame.ShowNoActivate());
 			return W;
 		}
 
-		string Told = "";
+		string Told = "", Alone = "";
 
 		// One line over the timeline. Null starts over.
 		void Tell(string Text)
@@ -179,6 +180,14 @@ namespace msfastbuild.Extension
 			Told = string.IsNullOrEmpty(Text) ? "" : Told.Length > 0 ? Told + "\n" + Text : Text;
 			var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
 			if (W != null) W.View.Notice = Told;
+		}
+
+		void TellAlone(string Text)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			Alone = Text;
+			var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
+			if (W != null) W.View.Alone = Alone;
 		}
 
 		void CancelClicked(object Sender, EventArgs E)
@@ -230,6 +239,7 @@ namespace msfastbuild.Extension
 				if (Dte.Commands.Item("File.SaveAll").IsAvailable) Dte.ExecuteCommand("File.SaveAll");
 				if (Set.ShowWindow) ShowMonitor(false);
 				Tell(null);
+				TellAlone("");
 
 				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
 				if (Config == null) throw new InvalidOperationException("the solution has no configuration to build.");
@@ -249,6 +259,8 @@ namespace msfastbuild.Extension
 						lock (Found) foreach (string Key in Found.Where(f => f.Value.IsError).Select(f => f.Key).ToList()) Found.Remove(Key);
 						JoinableTaskFactory.RunAsync(async () => { await JoinableTaskFactory.SwitchToMainThreadAsync(); Tell(Broken); }).FileAndForget("msfastbuild/machine");
 					}
+					string Nobody = NoMachine.Parse(Line);
+					if (Nobody != null) JoinableTaskFactory.RunAsync(async () => { await JoinableTaskFactory.SwitchToMainThreadAsync(); TellAlone(Nobody); }).FileAndForget("msfastbuild/machine");
 					Diagnostic D = Diagnostic.Parse(Line);
 					if (D != null) lock (Found) if (!Found.ContainsKey(D.Key) || Found[D.Key].Project.Length == 0) Found[D.Key] = D;
 				});

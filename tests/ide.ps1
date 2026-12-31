@@ -128,6 +128,14 @@ function Answer($names) {
         }
     }
 }
+# What is written anywhere in Visual Studio's windows and begins like this.
+function Written($begin) {
+    $of = [Windows.Automation.AutomationElement]
+    $mine = New-Object Windows.Automation.PropertyCondition $of::ProcessIdProperty, $devenv.Id
+    $text = New-Object Windows.Automation.PropertyCondition $of::ControlTypeProperty, ([Windows.Automation.ControlType]::Text)
+    foreach ($w in $of::RootElement.FindAll('Children', $mine)) { foreach ($e in $w.FindAll('Descendants', $text)) { if ("$($e.Current.Name)".StartsWith($begin)) { return $e.Current.Name } } }
+    ''
+}
 # A folder has no configuration to wait for.
 function Start-VisualStudio($solution, [switch]$folder) {
     $script:devenv = Start-Process "$vs\Common7\IDE\devenv.exe" "`"$solution`" /nosplash /log `"$Work\ActivityLog-$([IO.Path]::GetFileNameWithoutExtension($solution)).xml`"" -PassThru

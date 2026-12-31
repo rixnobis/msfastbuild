@@ -61,10 +61,18 @@ namespace msfastbuild.Extension
 		}
 
 		// Something about the build that is not in FBuild's log.
-		public string Notice
+		public string Notice { get { return Said; } set { Said = value; ShowNotice(); } }
+		// Why no other machine helps. One can still turn up during the build.
+		public string Alone { get { return Lonely; } set { Lonely = value; ShowNotice(); } }
+		string Said = "", Lonely = "";
+
+		void ShowNotice()
 		{
-			get { return NoticeText.Text; }
-			set { NoticeText.Text = value; NoticeText.Visibility = value.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
+			bool Help = Log != null && Log.Running && Log.Workers.Any(w => w.Name != BuildLog.LocalName);
+			string Text = string.Join("\n", new[] { Said, Help ? "" : Lonely }.Where(s => s.Length > 0));
+			if (NoticeText.Text == Text) return;
+			NoticeText.Text = Text;
+			NoticeText.Visibility = Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 		}
 
 		static UIElement Legend()
@@ -102,6 +110,7 @@ namespace msfastbuild.Extension
 			Bar.Value = Log.Progress;
 			Bar.Visibility = Log.Running ? Visibility.Visible : Visibility.Hidden;
 			Status.Text = Describe(Log);
+			ShowNotice();
 		}
 
 		public static string Describe(BuildLog L)
