@@ -17,7 +17,7 @@ namespace msfastbuild.Extension
 		public string VisualStudio = ""; // Its directory.
 		public string FBuild;
 		public string FBuildArguments = "";
-		public bool Z7;
+		public bool Z7, LightCache;
 		public Dictionary<string, string> Environment = new Dictionary<string, string>();
 
 		// Beside Visual Studio's own files about the solution. FASTBuild keeps what it knows next to it.
@@ -36,6 +36,7 @@ namespace msfastbuild.Extension
 			if (Project.Length > 0) { A.Add("-p"); A.Add(Project); }
 			if (VisualStudio.Length > 0) { A.Add("-v"); A.Add(VisualStudio.TrimEnd('\\')); }
 			if (Z7) A.Add("-z");
+			if (LightCache) A.Add("--light-cache");
 			// In one piece, as it starts with a dash.
 			A.Add("-a" + ("-monitor -noprogress " + FBuildArguments).Trim());
 			return string.Join(" ", A.ConvertAll(Quote));

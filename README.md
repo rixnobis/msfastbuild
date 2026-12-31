@@ -62,6 +62,7 @@ Resource files go to the real compiler in this step, as FASTBuild doesn't list w
 | `-b FILE` | Path of `FBuild.exe`. |
 | `-g` | Write the file and stop. |
 | `-r` | Ask MSBuild for its command lines even when no project has changed. |
+| `--light-cache` | With the cache: FASTBuild looks through the headers itself (its `UseLightCache_Experimental`) and doesn't run the compiler for what is in the cache. It can miss a changed header and take an old object: when the header is included through a macro with several definitions, or after a comment on the same line, or when the code only asks `__has_include` for it. |
 | `-d LETTER` | A free drive letter that stands for the checkout during the build. FASTBuild's cache only hits where every path is the same, so with it other folders and other machines can share a cache. |
 | `-v NAME` | Visual Studio to use: its major version, for instance `18`, or its directory. Default: the newest one installed. |
 | `--host NAME` | For programs that run msfastbuild: the output is UTF-8, and the build stops when the Windows event of this name is set. The exit code is then 3. |

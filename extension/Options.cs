@@ -84,6 +84,10 @@ namespace msfastbuild.Extension
 		Description("Where the cache is. When empty, the environment variable FASTBUILD_CACHE_PATH counts, and without that %LOCALAPPDATA%\\msfastbuild\\cache. FASTBuild never deletes anything there by itself.")]
 		public string CachePath { get; set; } = "";
 
+		[Category("Cache"), DisplayName("Fast look-up (can miss a changed header)"), DefaultValue(false),
+		Description("With the cache: FASTBuild looks through the headers itself and doesn't run the compiler for what it finds in the cache. FASTBuild calls this experimental. It can miss that a header has changed, and an old object then comes from the cache: when the header is included through a macro that has several definitions, or after a comment on the same line, or when the code only asks __has_include for it.")]
+		public bool LightCache { get; set; }
+
 		[Category("FASTBuild"), DisplayName("FBuild.exe"), DefaultValue(""),
 		Description("Another FBuild.exe than the one that comes with the extension.")]
 		public string FBuild { get; set; } = "";
@@ -101,6 +105,7 @@ namespace msfastbuild.Extension
 			if (!string.IsNullOrWhiteSpace(Arguments)) A.Add(Arguments.Trim());
 			R.FBuildArguments = string.Join(" ", A);
 			R.Z7 = Cache;
+			R.LightCache = Cache && LightCache;
 			if (!string.IsNullOrWhiteSpace(BrokeragePath)) R.Environment["FASTBUILD_BROKERAGE_PATH"] = BrokeragePath.Trim();
 			if (!string.IsNullOrWhiteSpace(CachePath)) R.Environment["FASTBUILD_CACHE_PATH"] = CachePath.Trim();
 			else if (Cache && string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("FASTBUILD_CACHE_PATH")))

@@ -36,6 +36,7 @@ The first build with FASTBuild compiles everything, also what Visual Studio had 
 In Tools > Options > FASTBuild:
 
 - **Use a cache**: compiled objects are kept in the cache folder and used again, for instance after switching branches. The folder only grows, so empty it now and then.
+- **Fast look-up**: with the cache, FASTBuild looks through the headers itself and doesn't run the compiler for what is in the cache. It is experimental and can miss a changed header, so an old object comes back: when the header is included through a macro with several definitions, or after a comment on the same line, or when the code only asks `__has_include` for it. Off at the start.
 - **Use other machines**: FASTBuild sends work to the machines that run its worker. They find each other through a shared folder. See [FASTBuild's documentation](https://fastbuild.org/docs/features/distribution.html). When none of them is there, the window says so and why. When nothing compiles on one of them, its files are built again without it, and the window names it.
 - Another `FBuild.exe`, and more arguments for it.
 

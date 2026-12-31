@@ -518,6 +518,43 @@ Check 'everything is gone' @(Get-ChildItem x64 -Recurse -Include *.obj, *.exe).C
 Check 'and made again' (Written 'again' { & $Tool @flags }) $first
 Check 'the objects from the cache' (Select-String 'Hits\s*:\s*(\d+)' again.log | Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }) 4
 Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+
+# FASTBuild reads the headers itself. It doesn't know INCLUDE and doesn't look into /D.
+"== light cache"
+Fresh $solution 'small-light'
+$null = New-Item -ItemType Directory env
+$headers = @{ 'common.h' = 'C'; 'env\env.h' = 'E'; 'later.h' = 'L' }; $values = @{ C = 100; E = 20; L = 3 }
+function Write-Header($name, $value) { Set-Content $name "#pragma once`nint a(); int b();`n#define $($headers[$name]) $value" }
+$headers.Keys | ForEach-Object { Write-Header $_ $values[$headers[$_]] }
+Set-Content main.cc "#include <cstdio>`n#include `"common.h`"`n#include <env.h>`nint o(); int main() { printf(`"%d\n`", C + E + o()); }"
+Set-Content other.cc "#include LATER`nint o() { return L; }"
+(Get-Content app.vcxproj -Raw).Replace('<IntDir>', '<IncludePath>$(IncludePath);$(ProjectDir)env</IncludePath><IntDir>').Replace('<ClCompile Include="other.cc" />',
+    '<ClCompile Include="other.cc"><PreprocessorDefinitions>LATER="later.h";%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>') | Set-Content app.vcxproj -NoNewline
+$env:FASTBUILD_CACHE_PATH = "$Work\cache-light"
+$flags += '--light-cache'
+function Again($name) {
+    & $devenv small.sln /clean "Release|x64" | Out-Null
+    $script:rc = (Written $name { & $Tool @flags }) -replace ' .*'
+    $script:hits = Select-String 'Hits\s*:\s*(\d+)' "$name.log" | Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }
+}
+Again 'fill'
+Check 'it builds' $rc 'rc=0'
+Check 'the program runs' (& .\x64\Release\app.exe) 123
+$bff = Get-Content .vs\msfastbuild\small-Release-x64\build.bff -Raw
+$both = [regex]::Matches($bff, "Compiler\('cc_").Count; $light = [regex]::Matches($bff, 'UseLightCache_Experimental = true').Count
+# The library, the program, and other.cc with the normal cache.
+Check 'three compilers, two with the light cache' "$both $light" '3 2'
+Again 'light'
+Check 'the objects from the cache' "$rc $hits" 'rc=0 4'
+foreach ($name in $headers.Keys) {
+    Write-Header $name 500
+    Again 'changed'
+    Check "$name changed" "$rc $(& .\x64\Release\app.exe)" "rc=0 $(623 - $values[$headers[$name]])"
+    Check 'nothing left for Visual Studio' (VisualStudio 'devenv') 'rc=0'
+    Write-Header $name $values[$headers[$name]]
+}
+Again 'back'
+Check 'everything as it was, from the cache' "$rc $hits $(& .\x64\Release\app.exe)" 'rc=0 4 123'
 Remove-Item Env:FASTBUILD_CACHE_PATH
 
 # A build that is stopped in the middle, the way the extension does it.

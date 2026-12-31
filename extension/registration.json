@@ -59,6 +59,14 @@
       "order": 60,
       "transientScopesSupported": false
     },
+    "msfastbuild.general.lightCache": {
+      "type": "boolean",
+      "title": "Fast look-up (can miss a changed header)",
+      "description": "With the cache: FASTBuild looks through the headers itself and doesn't run the compiler for what it finds in the cache. FASTBuild calls this experimental. It can miss that a header has changed, and an old object then comes from the cache: when the header is included through a macro that has several definitions, or after a comment on the same line, or when the code only asks __has_include for it.",
+      "default": false,
+      "order": 65,
+      "transientScopesSupported": false
+    },
     "msfastbuild.general.fBuild": {
       "type": "string",
       "title": "FBuild.exe",

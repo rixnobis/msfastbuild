@@ -65,6 +65,10 @@ namespace msfastbuild
 		HelpText = "Compile with /Z7 where the project asks for /Zi or /ZI, so FASTBuild can cache the objects.")]
 		public bool Z7 { get; set; }
 
+		[Option("light-cache", DefaultValue = false,
+		HelpText = "With FASTBuild's cache: let it look through the headers itself in place of the compiler. Faster, but it can miss a changed header and take an old object from the cache.")]
+		public bool LightCache { get; set; }
+
 		[Option('d', "drive", DefaultValue = "",
 		HelpText = "A free drive letter that stands for the checkout during the build. FASTBuild's cache only hits where every path is the same, so with it other folders and other machines can share a cache.")]
 		public string Drive { get; set; }
@@ -292,7 +296,7 @@ namespace msfastbuild
 			P.Report();
 			if (P.Steps.Count == 0)
 				return null;
-			var Writer = new BffWriter();
+			var Writer = new BffWriter { LightCache = O.LightCache };
 			if (O.Drive.Length > 0)
 				DriveMap.Mount(O.Drive, Output);
 			string Bff = DriveMap.ToDrive(Writer.Write(P), BffWriter.Escape);

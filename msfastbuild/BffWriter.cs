@@ -15,6 +15,18 @@ namespace msfastbuild
 		readonly Dictionary<string, string> Compilers = new Dictionary<string, string>(NoCase);
 		readonly Dictionary<string, string> NodeOf = new Dictionary<string, string>(NoCase); // by output file
 
+		// Whether FASTBuild looks for headers itself when it asks its cache. Its way of reading them is simpler than the compiler's.
+		public bool LightCache;
+
+		// It knows only the directories in /I and the names in the text, so what it can't find is left to the compiler.
+		bool Light(Step S)
+		{
+			return LightCache && S.Kind == StepKind.Compile && S.Precompiled == null && OnlyHere(S).Length == 0
+				&& Path.GetFileName(S.Tool).Equals("cl.exe", StringComparison.OrdinalIgnoreCase)
+				// A name of a header, for #include NAME.
+				&& !S.Options.Any(o => Regex.IsMatch(o, "=\\\\?(<.*>|\".*([\\\\/]|\\.[A-Za-z][\\w+]*).*\")$"));
+		}
+
 		// How FASTBuild names an output: a directory, then prefix, the source's name and the rest.
 		class Naming { public string Dir, Prefix, Extension; }
 
@@ -104,7 +116,7 @@ namespace msfastbuild
 		string ListOf(Step S, Dictionary<string, string> UsedBy)
 		{
 			Naming N = NameOf(S);
-			return string.Join("\n", Compiler(S), Options(S), N.Dir, N.Prefix, N.Extension, S.Precompiled, UsedBy.ContainsKey(S.Output) ? UsedBy[S.Output] : "");
+			return string.Join("\n", Compiler(S), AllOptions(S), N.Dir, N.Prefix, N.Extension, S.Precompiled, UsedBy.ContainsKey(S.Output) ? UsedBy[S.Output] : "");
 		}
 
 		string NewNode(Step S)
@@ -138,7 +150,7 @@ namespace msfastbuild
 			Naming N = NameOf(S);
 			string Compiler_ = Compiler(S), Node = NewNode(S);
 			foreach (Step Other in Steps) NodeOf[Other.Output] = Node;
-			Bff.AppendFormat("ObjectList({0})\n{{\n\t.Compiler = {1}\n\t.CompilerOptions = {2}\n", Text(Node), Text(Compiler_), Text(S.Kind == StepKind.Resource ? Options(S) + " /fo\"%2\" \"%1\"" : "\"%1\" /Fo\"%2\" " + Options(S)));
+			Bff.AppendFormat("ObjectList({0})\n{{\n\t.Compiler = {1}\n\t.CompilerOptions = {2}\n", Text(Node), Text(Compiler_), Text(S.Kind == StepKind.Resource ? Options(S) + " /fo\"%2\" \"%1\"" : "\"%1\" /Fo\"%2\" " + AllOptions(S)));
 			Bff.AppendFormat("\t.CompilerOutputPath = {0}\n\t.CompilerOutputExtension = {1}\n", Text(N.Dir), Text(N.Extension));
 			if (N.Prefix.Length > 0) Bff.AppendFormat("\t.CompilerOutputPrefix = {0}\n", Text(N.Prefix));
 			if (S.Precompiled != null) Bff.AppendFormat("\t.PCHOutputFile = {0}\n", Text(S.Precompiled));
@@ -167,12 +179,12 @@ namespace msfastbuild
 		{
 			// FASTBuild compiles again when the environment is another one, so what it can't see goes in there.
 			IEnumerable<string> Unseen = S.Reads.Count == 0 ? new string[0] : new[] { "MSFB_READS=" + Program.Name(string.Join("|", S.Reads.Select(r => r + File.GetLastWriteTimeUtc(r).Ticks))) };
-			string Env = string.Join(",\n\t\t", S.Environment.Concat(Unseen).Select(Text)), Key = S.Tool + "\n" + Env, Name;
+			string Env = string.Join(",\n\t\t", S.Environment.Concat(Unseen).Select(Text)), Key = S.Tool + "\n" + Env + (Light(S) ? "\nlight" : ""), Name;
 			if (Compilers.TryGetValue(Key, out Name))
 				return Name;
 			// Named after what it is. FASTBuild compiles again what is built with a compiler of another name.
 			Compilers[Key] = Name = (S.Kind == StepKind.Resource ? "rc_" : "cc_") + Program.Name(Key);
-			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}}}\n\n", Name, Text(S.Tool), Env, CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
+			Bff.AppendFormat("Compiler('{0}')\n{{\n\t.Executable = {1}\n\t.Environment = {{ {2} }}\n{3}{4}}}\n\n", Name, Text(S.Tool), Env, Light(S) ? "\t.UseLightCache_Experimental = true\n" : "", CompilerFiles(S.Tool, S.Kind == StepKind.Resource));
 			return Name;
 		}
 
@@ -212,6 +224,14 @@ namespace msfastbuild
 				S.Append("\n\t}\n");
 			}
 			return S.ToString();
+		}
+
+		// The directories in INCLUDE again, where FASTBuild sees them. The compiler looks there last too.
+		string AllOptions(Step S)
+		{
+			if (!Light(S)) return Options(S);
+			var Dirs = S.Environment.Where(e => e.StartsWith("INCLUDE=", StringComparison.OrdinalIgnoreCase)).SelectMany(e => e.Substring(8).Split(';')).Where(d => d.Length > 0);
+			return Options(S) + string.Concat(Dirs.Select(d => " " + Quote("/I" + d)));
 		}
 
 		// A worker compiles preprocessed text, whose name doesn't tell the language.
