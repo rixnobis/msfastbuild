@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>msfastbuild.Extension</RootNamespace>
     <AssemblyName>msfastbuild.extension</AssemblyName>
-    <Version>0.1.4</Version>
+    <Version>0.1.5</Version>
     <Description>FASTBuild in Visual Studio</Description>
     <Copyright>MIT license</Copyright>
     <NoWarn>$(NoWarn);VSSDK006</NoWarn>

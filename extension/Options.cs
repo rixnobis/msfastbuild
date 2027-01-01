@@ -85,7 +85,7 @@ namespace msfastbuild.Extension
 		public string CachePath { get; set; } = "";
 
 		[Category("Cache"), DisplayName("Fast look-up (can miss a changed header)"), DefaultValue(false),
-		Description("With the cache: FASTBuild looks through the headers itself and doesn't run the compiler for what it finds in the cache. FASTBuild calls this experimental. It can miss that a header has changed, and an old object then comes from the cache: when the header is included through a macro that has several definitions, or after a comment on the same line, or when the code only asks __has_include for it.")]
+		Description("With the cache: FASTBuild looks through the headers itself and doesn't run the compiler for what it finds in the cache. FASTBuild calls this experimental. It can miss that a header has changed, and an old object then comes from the cache: when the header is included through a macro that has several definitions, or after a comment on the same line, or in a line continued with a backslash, or when the code only asks __has_include for it.")]
 		public bool LightCache { get; set; }
 
 		[Category("FASTBuild"), DisplayName("FBuild.exe"), DefaultValue(""),
