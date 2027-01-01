@@ -35,6 +35,7 @@ namespace msfastbuild.Extension
 		enum Commands { BuildSolution = 0x100, BuildProject, Cancel, Monitor }
 
 		readonly BuildRunner Runner = new BuildRunner();
+		readonly Stage Stage = new Stage();
 		DTE2 Dte;
 		IVsOutputWindowPane RawPane;
 		ErrorListProvider Errors;
@@ -71,7 +72,7 @@ namespace msfastbuild.Extension
 				C.Text = "Build " + (P == null ? "Project" : P.Name) + " with FASTBuild";
 				C.Enabled = P != null && CanBuild();
 			});
-			Add(Menu, Commands.Cancel, Runner.Cancel, C => C.Enabled = Building);
+			Add(Menu, Commands.Cancel, Cancel, C => C.Enabled = Building);
 			Add(Menu, Commands.Monitor, () => ShowMonitor(true), null);
 
 			// Now, so that Visual Studio shows them where they are from now on.
@@ -161,14 +162,29 @@ namespace msfastbuild.Extension
 		{
 			ThreadHelper.ThrowIfNotOnUIThread();
 			var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, true);
-			W.View.CancelButton.Click -= CancelClicked;
-			W.View.CancelButton.Click += CancelClicked;
-			W.View.CancelButton.IsEnabled = Building;
-			W.View.Notice = Told;
-			W.View.Alone = Alone;
 			var Frame = (IVsWindowFrame)W.Frame;
 			ErrorHandler.ThrowOnFailure(Activate ? Frame.Show() : Frame.ShowNoActivate());
 			return W;
+		}
+
+		internal void Attach(MonitorView V)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			V.Stage = Stage;
+			V.CancelButton.Click += (S, E) => Cancel();
+			V.CancelButton.IsEnabled = Building;
+			V.Notice = Told;
+			V.Alone = Alone;
+		}
+
+		// The window shows at once that a build begins or ends.
+		void ShowStage()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
+			if (W == null) return;
+			W.View.CancelButton.IsEnabled = Building;
+			W.View.Refresh();
 		}
 
 		string Told = "", Alone = "";
@@ -190,9 +206,9 @@ namespace msfastbuild.Extension
 			if (W != null) W.View.Alone = Alone;
 		}
 
-		void CancelClicked(object Sender, EventArgs E)
+		void Cancel()
 		{
-			Runner.Cancel();
+			if (Runner.Cancel()) Stage.Cancel();
 		}
 
 		void Print(string Line)
@@ -230,16 +246,18 @@ namespace msfastbuild.Extension
 			bool Pass = true;
 			var Found = new Dictionary<string, Diagnostic>();
 			Building = true;
+			Stage.Begin();
 			try
 			{
+				ShowStage();
+				Tell(null);
+				TellAlone("");
 				OpenPane();
 				Errors.Tasks.Clear();
 				var Status = (IVsStatusbar)await GetServiceAsync(typeof(SVsStatusbar));
 				var Set = (Options)GetDialogPage(typeof(Options));
 				if (Dte.Commands.Item("File.SaveAll").IsAvailable) Dte.ExecuteCommand("File.SaveAll");
 				if (Set.ShowWindow) ShowMonitor(false);
-				Tell(null);
-				TellAlone("");
 
 				var Config = (SolutionConfiguration2)Dte.Solution.SolutionBuild.ActiveConfiguration;
 				if (Config == null) throw new InvalidOperationException("the solution has no configuration to build.");
@@ -252,6 +270,7 @@ namespace msfastbuild.Extension
 				int Code = await Runner.RunAsync(Path.Combine(ToolDirectory, "msfastbuild.exe"), R, Line =>
 				{
 					Print(Line);
+					Stage.Read(Line);
 					string Broken = BrokenMachine.Parse(Line);
 					if (Broken != null)
 					{
@@ -272,6 +291,7 @@ namespace msfastbuild.Extension
 				Print("");
 				Print(Result + ".");
 				Status.SetText(Result);
+				Stage.End(Result);
 				// Errors in the code were found by the compiler Visual Studio would use, so there is no point in asking again.
 				Pass = Code != BuildRunner.CancelledExitCode && !Wrong;
 				// What FASTBuild could not build and MSBuild then could is no error.
@@ -282,14 +302,15 @@ namespace msfastbuild.Extension
 			catch (Exception E) when (!ErrorHandler.IsCriticalException(E))
 			{
 				await JoinableTaskFactory.SwitchToMainThreadAsync();
+				Stage.End("FASTBuild could not be used, so Visual Studio builds alone");
 				if (RawPane != null) Print("FASTBuild could not be used, so Visual Studio builds alone: " + E.Message);
 				ActivityLog.LogError("msfastbuild", E.ToString());
 			}
 			finally
 			{
 				Building = false;
-				var W = (MonitorWindow)FindToolWindow(typeof(MonitorWindow), 0, false);
-				if (W != null) W.View.CancelButton.IsEnabled = false;
+				Stage.End("The build stopped"); // Only when nothing above said how.
+				ShowStage();
 			}
 			if (!Pass) return;
 			OwnBuild = true;

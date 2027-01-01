@@ -23,6 +23,7 @@ namespace msfastbuild.Extension
 		readonly TextBox Details = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0, 1, 0, 0), MaxHeight = 220, Visibility = Visibility.Collapsed, Padding = new Thickness(6) };
 		readonly DispatcherTimer Clock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
 		BuildLog Log;
+		public Stage Stage = new Stage(); // Of the build Visual Studio started last.
 
 		public MonitorView()
 		{
@@ -51,6 +52,10 @@ namespace msfastbuild.Extension
 			Clock.Tick += (S, E) => Refresh();
 			IsVisibleChanged += (S, E) => { if (IsVisible) { Refresh(); Clock.Start(); } else Clock.Stop(); };
 		}
+
+		// For the tests.
+		public string Says { get { return Status.Text; } }
+		public bool Moving { get { return Bar.Visibility == Visibility.Visible && Bar.IsIndeterminate; } }
 
 		void Put(UIElement What, int Row, int Column, int Columns)
 		{
@@ -103,20 +108,38 @@ namespace msfastbuild.Extension
 
 		public void Refresh()
 		{
-			if (Log == null) Timeline.Log = Log = new BuildLog(FileName);
+			if (Log == null) Log = new BuildLog(FileName);
 			bool Was = Log.Running, News = Log.Update();
-			if (News && !Was && Log.Running) Timeline.Chosen = null;
+			// The jobs of the build before would look like those of this one.
+			BuildLog Seen = IsOf(Log, Stage) ? Log : null;
+			if (Timeline.Log != Seen || News && !Was && Log.Running) Timeline.Chosen = null;
+			Timeline.Log = Seen;
 			if (News || Log.Running) Timeline.InvalidateVisual();
-			Bar.Value = Log.Progress;
-			Bar.Visibility = Log.Running ? Visibility.Visible : Visibility.Hidden;
-			Status.Text = Describe(Log);
+			bool Percent = Seen != null && Log.Running && Log.Workers.Count > 0 && !Stage.Cancelling;
+			Bar.IsIndeterminate = Stage.Running && !Percent;
+			Bar.Value = Percent ? Log.Progress : 0;
+			Bar.Visibility = Stage.Running || Percent ? Visibility.Visible : Visibility.Hidden;
+			Status.Text = Describe(Log, Stage);
 			ShowNotice();
 		}
 
-		public static string Describe(BuildLog L)
+		// Whether the log is about this build and not about one before it.
+		static bool IsOf(BuildLog L, Stage S)
 		{
-			if (L.Workers.Count == 0) return L.Running ? "FASTBuild is starting" : "No build yet";
-			var Parts = new List<string> { (L.Running ? "Building, " + L.Progress.ToString("0", CultureInfo.CurrentCulture) + " %, " : "Last build: ") + Timeline.TimeText(L.Length) };
+			return !S.Known || L.Started >= S.Began;
+		}
+
+		public static string Describe(BuildLog L, Stage S)
+		{
+			bool Mine = IsOf(L, S), Jobs = Mine && L.Workers.Count > 0;
+			string Time = Timeline.TimeText(S.Known ? S.Seconds : L.Length), Percent = L.Progress.ToString("0", CultureInfo.CurrentCulture) + " %, ";
+			string Begin = S.Known && !S.Running ? S.Result
+				: S.Cancelling ? S.Doing + ", " + Time
+				: Mine && L.Running ? (Jobs ? "Building, " + Percent : "FASTBuild is starting, ") + Time
+				: !S.Known ? (Jobs ? "Last build: " + Time : "No build yet")
+				: (Mine ? "MSBuild finishes the build" : S.Doing) + ", " + Time;
+			if (!Jobs) return Begin;
+			var Parts = new List<string> { Begin };
 			Add(Parts, L.Count(JobState.Running), "running");
 			Add(Parts, L.Count(JobState.Built), "built");
 			Add(Parts, L.Count(JobState.Cached), "from the cache");

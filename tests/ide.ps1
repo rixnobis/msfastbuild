@@ -136,6 +136,8 @@ function Written($begin) {
     foreach ($w in $of::RootElement.FindAll('Children', $mine)) { foreach ($e in $w.FindAll('Descendants', $text)) { if ("$($e.Current.Name)".StartsWith($begin)) { return $e.Current.Name } } }
     ''
 }
+# Whether that comes up. The window may change while it is read.
+function Says($begin) { Until 60 { try { (Written $begin) -ne '' } catch { $false } } }
 # A folder has no configuration to wait for.
 function Start-VisualStudio($solution, [switch]$folder) {
     $script:devenv = Start-Process "$vs\Common7\IDE\devenv.exe" "`"$solution`" /nosplash /log `"$Work\ActivityLog-$([IO.Path]::GetFileNameWithoutExtension($solution)).xml`"" -PassThru

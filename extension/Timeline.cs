@@ -84,7 +84,13 @@ namespace msfastbuild.Extension
 		public BuildLog Log
 		{
 			get { return Log_; }
-			set { Log_ = value; InvalidateVisual(); }
+			set
+			{
+				if (Log_ == value) return;
+				Log_ = value;
+				Across.Visibility = Down.Visibility = Visibility.Hidden;
+				InvalidateVisual();
+			}
 		}
 
 		public Job Chosen

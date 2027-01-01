@@ -144,6 +144,7 @@ namespace msfastbuild
 					Console.WriteLine("Another msfastbuild builds this. Waiting for it.");
 					while (!Enter(Alone))
 						if (Host.Cancelled) return Host.CancelledExitCode;
+					Console.WriteLine("The other msfastbuild is done.");
 				}
 				try
 				{

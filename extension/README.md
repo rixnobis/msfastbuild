@@ -23,7 +23,7 @@ FASTBuild needs a solution. When a CMake project is open as a folder, **Build So
 
 ## The window
 
-It shows each job while it runs, one row for each core, with the other machines below. Click a job to see where it ran, how long it took and what the compiler printed. The wheel scrolls, Ctrl+wheel zooms, Shift+wheel and dragging move along the time.
+A line at the top says what the build is doing: reading the projects, building, waiting for another build. Below it is each job while it runs, one row for each core, with the other machines below. Click a job to see where it ran, how long it took and what the compiler printed. The wheel scrolls, Ctrl+wheel zooms, Shift+wheel and dragging move along the time.
 
 ## How it builds
 

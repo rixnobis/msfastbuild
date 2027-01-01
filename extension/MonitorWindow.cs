@@ -18,5 +18,13 @@ namespace msfastbuild.Extension
 			View.Paint(EnvironmentColors.ToolWindowBackgroundBrushKey, EnvironmentColors.ToolWindowTextBrushKey, EnvironmentColors.ToolWindowBorderBrushKey, VsResourceKeys.ButtonStyleKey);
 			Content = View;
 		}
+
+		// Visual Studio opens it by itself too, when it was open the last time.
+		public override void OnToolWindowCreated()
+		{
+			base.OnToolWindowCreated();
+			ThreadHelper.ThrowIfNotOnUIThread();
+			((FastBuildPackage)Package).Attach(View);
+		}
 	}
 }

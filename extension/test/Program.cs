@@ -26,6 +26,7 @@ static class Program
 	{
 		if (Args.Length >= 3 && Args[0] == "picture") return Picture(Args[1], Args[2], Args.Length > 3 ? Args[3] : "");
 		Logs();
+		Stages();
 		Errors();
 		Arguments();
 		Machines();
@@ -84,6 +85,73 @@ static class Program
 			Check("a killed FBuild", L.Running + " " + L.Jobs[0].State, "False Stopped");
 		}
 		File.Delete(Name);
+	}
+
+	// What the window says at each moment of a build.
+	static void Stages()
+	{
+		string Name = Path.GetTempFileName();
+		int Pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+		Func<double, string> At = S => (DateTime.UtcNow.ToFileTimeUtc() + (long)(S * 1e7)).ToString();
+		// The seconds are the clock's.
+		Func<MonitorView, string> Says = W => { W.Refresh(); return System.Text.RegularExpressions.Regex.Replace(W.Says, @"\d+:\d\d", "TIME") + (W.Moving ? " ~" : ""); };
+		Action<string> Write = S => File.WriteAllText(Name, S, Encoding.Default);
+		string Old = At(-100) + " START_BUILD 1 999999\n" + At(-99) + " START_JOB local \"C:\\old.obj\" \n" + At(-98) + " FINISH_JOB SUCCESS local \"C:\\old.obj\" \"\"\n" + At(-97) + " STOP_BUILD\n";
+
+		foreach (string Before in new[] { "", Old })
+		{
+			string With = Before.Length > 0 ? ", after another build" : "";
+			Write(Before);
+			var V = new MonitorView { FileName = Name };
+			Stage S = V.Stage;
+			Check("before any build" + With, Says(V), Before.Length > 0 ? "Last build: TIME   1 built" : "No build yet");
+			S.Begin();
+			Check("it begins" + With, Says(V), "Getting ready, TIME ~");
+			S.Read("Another msfastbuild builds this. Waiting for it.");
+			Check("somebody else builds" + With, Says(V), "Waiting for another build of this solution, TIME ~");
+			S.Read("The other msfastbuild is done.");
+			Check("not any more" + With, Says(V), "Getting ready, TIME ~");
+			S.Read("Asking MSBuild for its command lines, as this has changed: a.vcxproj");
+			S.Read("  a.cc");
+			Check("before FBuild" + With, Says(V), "Reading the projects, TIME ~");
+			Check("no old jobs" + With, V.Timeline.Log == null, true);
+			S.Cancel();
+			Check("cancelling" + With, Says(V), "Cancelling, TIME ~");
+			S.End("Cancelled after 0:03");
+			Check("cancelled before FBuild" + With, Says(V), "Cancelled after TIME");
+			S.Begin();
+			S.Read("Asking MSBuild for its command lines");
+			S.End("Build failed after 0:02");
+			S.End("something else");
+			Check("failed before FBuild" + With, Says(V), "Build failed after TIME");
+			S.Begin();
+			S.Read("MSBuild builds alone: a reason");
+			Check("without FBuild" + With, Says(V), "MSBuild builds alone, TIME ~");
+			S.End("FASTBuild is done after 0:02");
+			Check("done without FBuild" + With, Says(V), "FASTBuild is done after TIME");
+
+			S.Begin();
+			S.Read("MSBuild asked for 5 objects and 2 libraries and programs that can be built first.");
+			Check("FBuild comes" + With, Says(V), "Starting FASTBuild, TIME ~");
+			string Log = At(0) + " START_BUILD 1 " + Pid + "\n";
+			Write(Log);
+			Check("FBuild is there" + With, Says(V), "FASTBuild is starting, TIME ~");
+			Write(Log += At(1) + " START_JOB local \"C:\\one.obj\" \n" + At(1) + " START_JOB 10.0.0.2 \"C:\\two.obj\" \n" + At(2) + " PROGRESS_STATUS 42.5 \n");
+			Check("it builds" + With, Says(V), "Building, " + 42.5.ToString("0") + " %, TIME   2 running   1 other machine");
+			Check("its jobs" + With, V.Timeline.Log.Jobs.Count, 2);
+			Write(Log += At(3) + " FINISH_JOB SUCCESS local \"C:\\one.obj\" \"\"\n" + At(3) + " FINISH_JOB SUCCESS 10.0.0.2 \"C:\\two.obj\" \"\"\n" + At(4) + " STOP_BUILD\n");
+			Check("after FBuild" + With, Says(V), "MSBuild finishes the build, TIME   2 built   1 other machine ~");
+			S.End("FASTBuild is done after 0:09");
+			Check("done" + With, Says(V), "FASTBuild is done after TIME   2 built   1 other machine");
+			System.Threading.Thread.Sleep(50); // Or the clock still shows the time the last log began at.
+			S.Begin();
+			Check("the next one" + With, Says(V), "Getting ready, TIME ~");
+			Write(At(0) + " START_BUILD 1 " + Pid + "\n" + At(0.2) + " STOP_BUILD\n");
+			S.End("FASTBuild is done after 0:01");
+			Check("nothing to do" + With, Says(V), "FASTBuild is done after TIME");
+		}
+		File.Delete(Name);
+		Check("nothing for FASTBuild", Stage.Parse("MSBuild asked for 0 objects and 0 libraries and programs that can be built first."), "MSBuild finishes the build");
 	}
 
 	static void Errors()

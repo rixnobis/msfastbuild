@@ -137,13 +137,14 @@ namespace msfastbuild.Extension
 		}
 
 		// Asks first, so nobody leaves half a file. What is still there after a while is killed.
-		public void Cancel()
+		public bool Cancel()
 		{
 			lock (Lock)
 			{
-				if (Stop == null) return;
+				if (Stop == null) return false;
 				Stop.Set();
 				Kill.CancelAfter(Patience);
+				return true;
 			}
 		}
 

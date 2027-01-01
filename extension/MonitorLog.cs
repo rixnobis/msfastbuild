@@ -51,6 +51,7 @@ namespace msfastbuild.Extension
 		public readonly List<Worker> Workers = new List<Worker>();
 		public readonly List<Job> Jobs = new List<Job>();
 		public bool Running { get; private set; }
+		public DateTime Started { get { return StartTime == 0 ? DateTime.MinValue : DateTime.FromFileTimeUtc(StartTime); } }
 		public double Progress { get; private set; }
 
 		public BuildLog(string FileName = null)
@@ -138,6 +139,7 @@ namespace msfastbuild.Extension
 			Workers.Clear();
 			Jobs.Clear();
 			Running = false;
+			StartTime = 0;
 			Progress = LastEvent = 0;
 		}
 
